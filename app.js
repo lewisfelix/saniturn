@@ -1,33 +1,680 @@
 'use strict';
-const $=id=>document.getElementById(id), norm=s=>s.normalize('NFD').replace(/\p{M}/gu,'').toUpperCase().replace(/\s+/g,' ').trim(), months='ENERO FEBRERO MARZO ABRIL MAYO JUNIO JULIO AGOSTO SEPTIEMBRE OCTUBRE NOVIEMBRE DICIEMBRE'.split(' '), weekdays='LUNES MARTES MIERCOLES JUEVES VIERNES SABADO DOMINGO'.split(' '), iso=d=>d.toISOString().slice(0,10), date=s=>new Date(s+'T00:00:00Z'), add=(s,n)=>iso(new Date(+date(s)+n*86400000));
-const defaults={'CIP-CIN MANANA':['08:30','15:00'],'HOSPITAL TARDE':['15:00','22:00'],'CIP-HOSPIT NOCHE':['22:00','08:30'],'NOCHE FESTIVA':['22:00','09:00'],'PLANTA NEO':['08:30','15:00'],'CONSULTA MANANA':['08:30','15:00'],'CONSULTA TARDE':['15:00','22:00'],'COSTA RICA TARDE':['15:00','21:00'],'REFUERZO R':['09:00','21:00'],'MONTECARMELO MANANA':['08:00','15:00'],'MONTECARMELO TARDE':['15:00','21:00'],'URGENCIA TARDE (16-23)':['16:00','23:00']};
-const initialHolidays='2026-01-01 2026-01-06 2026-04-02 2026-04-03 2026-05-01 2026-05-02 2026-05-15 2026-08-15 2026-10-12 2026-11-02 2026-11-09 2026-12-07 2026-12-08 2026-12-25 2027-01-01 2027-01-06'.replaceAll(' ','\n');
-let rules=structuredClone(defaults), holidays=initialHolidays, parsed=null, events=[], covered=[], shown=[], month='', selected='';try{const c=JSON.parse(localStorage.getItem('turnos-config')||'null');if(c){rules={...rules,...c.rules};holidays=c.holidays}}catch{};
-function el(tag,txt,cls){const e=document.createElement(tag);if(txt!==undefined)e.textContent=txt;if(cls)e.className=cls;return e}function line(a,b){const e=el('div',undefined,'line');e.append(el('span',a),el('strong',b));return e}function status(s){$('status').textContent=s}
-for(const [k,v] of Object.entries(rules)){const l=el('label');l.append(el('span',k));for(let i=0;i<2;i++){const x=el('input');x.type='time';x.value=v[i];x.dataset.key=k;x.dataset.index=i;l.append(x)}$('rules').append(l)}$('holidays').value=holidays;
-$('save').onclick=()=>{for(const x of $('rules').querySelectorAll('input')){if(!x.value)return alert('Completa todos los horarios.');rules[x.dataset.key][+x.dataset.index]=x.value}holidays=$('holidays').value;try{localStorage.setItem('turnos-config',JSON.stringify({rules,holidays}));status('Configuración guardada en este dispositivo.')}catch{status('Configuración aplicada, pero no se pudo guardar.')}if(parsed&&$('name').value)calculate()};
-async function unzipDoc(buf){const v=new DataView(buf), b=new Uint8Array(buf);if(v.byteLength<22||v.getUint32(0,true)!==0x04034b50)throw Error('Formato no compatible. Abre el .doc en Word o LibreOffice y guárdalo como .docx.');let e=v.byteLength-22;while(e>=Math.max(0,v.byteLength-65557)&&v.getUint32(e,true)!==0x06054b50)e--;if(e<0||v.getUint32(e,true)!==0x06054b50)throw Error('ZIP inválido');let p=v.getUint32(e+16,true);for(let i=0;i<v.getUint16(e+10,true);i++){if(v.getUint32(p,true)!==0x02014b50)throw Error('ZIP inválido');const n=v.getUint16(p+28,true),x=v.getUint16(p+30,true),c=v.getUint16(p+32,true),name=new TextDecoder().decode(b.slice(p+46,p+46+n));if(name==='word/document.xml'){const size=v.getUint32(p+20,true),raw=v.getUint32(p+24,true),off=v.getUint32(p+42,true),method=v.getUint16(p+10,true);if(raw>20000000)throw Error('Documento demasiado grande');const start=off+30+v.getUint16(off+26,true)+v.getUint16(off+28,true);let bytes=b.slice(start,start+size);if(method===8){bytes=new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer())}else if(method!==0)throw Error('Compresión no compatible');return new TextDecoder().decode(bytes)}p+=46+n+x+c}throw Error('No se encuentra el contenido Word')}
-const W='http://schemas.openxmlformats.org/wordprocessingml/2006/main', kids=(e,n)=>Array.from(e.children).filter(x=>x.namespaceURI===W&&x.localName===n), attr=(e,n)=>e?.getAttributeNS(W,n), celltext=e=>kids(e,'p').map(p=>Array.from(p.getElementsByTagNameNS(W,'t')).map(t=>t.textContent).join('')).join('\n');
-function rows(t){let prev=[];return kids(t,'tr').map(r=>{let a=[],col=0;for(const c of kids(r,'tc')){const pr=kids(c,'tcPr')[0],span=+(attr(pr&&kids(pr,'gridSpan')[0],'val')||1),vm=pr&&kids(pr,'vMerge')[0],txt=vm&&attr(vm,'val')!=='restart'?prev[col]||'':celltext(c);for(let i=0;i<span;i++)a[col++]=txt}prev=a;return a})}
-function parse(xml,filename){const doc=new DOMParser().parseFromString(xml,'application/xml');if(doc.querySelector('parsererror'))throw Error('XML inválido');const body=doc.getElementsByTagNameNS(W,'body')[0], title=norm(kids(body,'p').map(p=>p.textContent).join(' ')+' '+filename), match=title.match(new RegExp('('+months.join('|')+')\\s+(20\\d{2})'));if(!match)throw Error('No se identifica mes y año');const anchor=Date.UTC(+match[2],months.indexOf(match[1]),1);let last=null, assignments=[],dates=new Set(),notes=[];for(const t of kids(body,'tbl')){const rr=rows(t);let fs=null;for(const r of rr){const h=r.map(norm);if(h.length===8&&weekdays.every((d,i)=>h[i+1].startsWith(d))){fs=[];const headerMonths=months.filter(m=>h[0].includes(m));for(let i=0;i<7;i++){const m=h[i+1].match(/\b(\d{1,2})\b/);if(!m){fs.push(null);continue}const candidates=[];for(let j=-1;j<15;j++){const a=new Date(anchor);a.setUTCMonth(a.getUTCMonth()+j);const d=new Date(Date.UTC(a.getUTCFullYear(),a.getUTCMonth(),+m[1]));if(d.getUTCDate()===+m[1]&&(d.getUTCDay()+6)%7===i&&(!last||iso(d)>last))candidates.push(iso(d))}const f=(!last&&headerMonths.length===1?candidates.find(x=>+x.slice(5,7)===months.indexOf(headerMonths[0])+1):null)||candidates[0];if(!f||last&&(+date(f)-+date(last))/86400000>62)throw Error('Fecha ambigua: '+h[i+1]);if(last&&(+date(f)-+date(last))/86400000>7)notes.push('Salto de fechas: '+last+' → '+f);last=f;dates.add(f);fs.push(f)}continue}if(!fs)continue;if(r.length!==8){notes.push('Fila con estructura no reconocida');continue}for(let i=1;i<8;i++){if(!fs[i-1])continue;let label=h[0],parts=r[i].split(/[\n/]+/).map(norm).filter(Boolean);const special=parts.find(x=>/^(PLANTA|COSTA RICA|REFUERZO(?:\s*\(?\d+\)?)?)$/.test(x));if(special)label=special;for(const part of parts){if(part===special||/^[-\s]+$/.test(part))continue;const m=part.match(/^(.*?)(?:\s*\(([^()]*)\))?$/);if(m[1])assignments.push({day:fs[i-1],label:label||'SIN ETIQUETA',name:m[1].trim(),mark:m[2]||''})}}}}if(!dates.size)throw Error('No se encontraron tablas semanales');return {assignments,dates:[...dates].sort(),notes}}
-function calculate(){covered=parsed.dates;const name=norm($('name').value),map=new Map(),holidaySet=new Set(holidays.split(/\s+/));for(const a of parsed.assignments.filter(a=>a.name===name)){let key=a.mark==='R'?'REFUERZO R':a.label;const tomorrow=add(a.day,1),weekend=[0,6].includes(date(tomorrow).getUTCDay());if(key==='CIP-HOSPIT NOCHE'&&(weekend||holidaySet.has(tomorrow)))key='NOCHE FESTIVA';const h=rules[key],type=a.mark==='R'?'Refuerzo':a.label.includes('NOCHE')?'Noche':a.label.includes('TARDE')?'Tarde':a.label.includes('MANANA')||a.label==='PLANTA NEO'?'Mañana':'Sin clasificar';let start=h?.[0],end=h?.[1],endDay=start&&end<=start?tomorrow:a.day;const id=[name,a.day,a.label,a.mark==='R'?'R':''].join('|');map.set(id,{...a,id,type,start,end,endDay,hours:h?(+new Date(endDay+'T'+end+'Z')-+new Date(a.day+'T'+start+'Z'))/3600000:null})}events=[...map.values()].sort((a,b)=>(a.day+(a.start||'')).localeCompare(b.day+(b.start||'')));const old=$('period').value;$('period').replaceChildren(new Option('Todo el documento','all'),...[...new Set(covered.map(d=>d.slice(0,7)))].map(m=>new Option(m,m)));if([...$('period').options].some(o=>o.value===old))$('period').value=old;month=covered[0].slice(0,7);$('result').hidden=false;render()}
-const fmt=n=>n.toLocaleString('es-ES');function render(){const p=$('period').value;shown=events.filter(e=>p==='all'||e.day.startsWith(p));const days=new Set(shown.map(e=>e.day)),sum=shown.reduce((s,e)=>s+(e.hours||0),0);$('stats').replaceChildren(...[[shown.length,'Turnos'],[fmt(sum)+' h','Horas conocidas'],[days.size,'Días con inicio de turno'],[[...days].filter(d=>shown.filter(e=>e.day===d).length>1).length,'Días con varios turnos']].map(([n,l])=>{const e=el('div',undefined,'metric');e.append(el('strong',n),el('span',l));return e}));renderBreakdown();$('list').replaceChildren(...shown.map(e=>line(e.day+' · '+e.label+(e.mark?' ('+e.mark+')':''),e.start?e.start+'–'+e.end+(e.endDay!==e.day?' (+1)':''):'Sin horario')));let warn=[...parsed.notes];for(const e of shown){if(!e.start)warn.push('Horario pendiente: '+e.day+' '+e.label);if(e.type==='Noche'&&(e.endDay>'2027-01-10'||!holidays.includes(e.endDay.slice(0,4))))warn.push('Revisa festivos del año '+e.endDay.slice(0,4))}for(let i=0;i<shown.length;i++)for(let j=i+1;j<shown.length;j++){const a=shown[i],b=shown[j];if(a.start&&b.start&&a.day+a.start<b.endDay+b.end&&b.day+b.start<a.endDay+a.end)warn.push('Solapamiento: '+a.day+' '+a.label+' / '+b.label)}$('warnings').replaceChildren(...[...new Set(warn)].map(w=>el('p',w,'warning')));$('export').disabled=!shown.length;calendar()}
-function renderBreakdown(){
- const types=['Mañana','Tarde','Noche','Refuerzo','Sin clasificar'], colors=['#007ca8','#bd751c','#7955b5','#16836c','#687680'];
- const data=types.map((type,i)=>{const a=shown.filter(e=>e.type===type);return {type,color:colors[i],count:a.length,hours:a.reduce((s,e)=>s+(e.hours??0),0),unknown:a.filter(e=>e.hours==null).length}});
- const mode=$('chartMode').value,total=data.reduce((s,d)=>s+d[mode],0), ns='http://www.w3.org/2000/svg', svg=document.createElementNS(ns,'svg');
- svg.setAttribute('viewBox','0 0 160 160');svg.setAttribute('role','img');svg.setAttribute('aria-label',`Distribución: ${fmt(total)} ${mode==='hours'?'horas conocidas':'turnos'}`);
- function node(tag,attrs,txt){const n=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);if(txt!==undefined)n.textContent=txt;svg.append(n);return n}
- const circumference=2*Math.PI*59;node('circle',{cx:80,cy:80,r:59,fill:'none',stroke:'#e6eef3','stroke-width':19});let offset=0;
- for(const d of data){if(!total||!d[mode])continue;const length=circumference*d[mode]/total;node('circle',{cx:80,cy:80,r:59,fill:'none',stroke:d.color,'stroke-width':19,'stroke-dasharray':`${length} ${circumference}`,'stroke-dashoffset':-offset,transform:'rotate(-90 80 80)'});offset+=length}
- node('text',{x:80,y:78,'text-anchor':'middle',class:'chart-total'},fmt(total)+(mode==='hours'?' h':''));node('text',{x:80,y:95,'text-anchor':'middle',class:'chart-caption'},mode==='hours'?'Horas conocidas':'Turnos');
- const legend=el('div',undefined,'chart-legend');for(const d of data){const row=el('div',undefined,'chart-row'),dot=el('span',undefined,'chart-dot');dot.style.backgroundColor=d.color;const info=el('div');info.append(el('strong',d.type),el('small',`${d.count} turnos · ${fmt(d.hours)} h${d.unknown?' · '+d.unknown+' sin horario':''}`));row.append(dot,info,el('strong',total?fmt(Math.round(d[mode]/total*1000)/10)+' %':'—'));legend.append(row)}
- $('bars').replaceChildren(svg,legend);const unknown=data.reduce((s,d)=>s+d.unknown,0);if(unknown)$('bars').append(el('p',`${unknown} turnos sin horario: no incluidos en las horas.`, 'chart-note'));
- $('services').replaceChildren(...[...new Set(shown.map(e=>e.label))].map(l=>{const a=shown.filter(e=>e.label===l),u=a.filter(e=>e.hours==null).length;return line(l,`${a.length} turnos · ${fmt(a.reduce((s,e)=>s+(e.hours??0),0))} h${u?' · '+u+' sin horario':''}`)}));
+
+const $ = id => document.getElementById(id),
+  norm = s => s.normalize('NFD').replace(/\p{M}/gu, '').toUpperCase().replace(/\s+/g, ' ').trim(),
+  months = 'ENERO FEBRERO MARZO ABRIL MAYO JUNIO JULIO AGOSTO SEPTIEMBRE OCTUBRE NOVIEMBRE DICIEMBRE'.split(' '),
+  weekdays = 'LUNES MARTES MIERCOLES JUEVES VIERNES SABADO DOMINGO'.split(' '),
+  iso = d => d.toISOString().slice(0, 10),
+  date = s => new Date(s + 'T00:00:00Z'),
+  add = (s, n) => iso(new Date(+date(s) + n * 86400000));
+
+// Los horarios son nominales. Las noches se clasifican según el día de finalización.
+const defaults = {
+  'CIP-CIN MANANA': ['08:30', '15:00'],
+  'HOSPITAL TARDE': ['15:00', '22:00'],
+  'CIP-HOSPIT NOCHE': ['22:00', '08:30'],
+  'NOCHE FESTIVA': ['22:00', '09:00'],
+  'PLANTA NEO': ['08:30', '15:00'],
+  'CONSULTA MANANA': ['08:30', '15:00'],
+  'CONSULTA TARDE': ['15:00', '22:00'],
+  'COSTA RICA TARDE': ['15:00', '21:00'],
+  'REFUERZO R': ['09:00', '21:00'],
+  'MONTECARMELO MANANA': ['08:00', '15:00'],
+  'MONTECARMELO TARDE': ['15:00', '21:00'],
+  'URGENCIA TARDE (16-23)': ['16:00', '23:00']
+};
+
+const initialHolidays = '2026-01-01 2026-01-06 2026-04-02 2026-04-03 2026-05-01 2026-05-02 2026-05-15 2026-08-15 2026-10-12 2026-11-02 2026-11-09 2026-12-07 2026-12-08 2026-12-25 2027-01-01 2027-01-06'.replaceAll(
+  ' ',
+  '\n'
+);
+
+// La preferencia histórica recuerda la última selección, sin confirmar un perfil habitual.
+function readPreferences() {
+  const settings = { rules: structuredClone(defaults), holidays: initialHolidays };
+  let preferred = '';
+  try {
+    const saved = JSON.parse(localStorage.getItem('turnos-config') || 'null');
+    if (saved) {
+      settings.rules = { ...settings.rules, ...saved.rules };
+      settings.holidays = saved.holidays;
+    }
+  } catch { }
+  try {
+    preferred = localStorage.getItem('turnos-name') || '';
+  } catch { }
+  return { settings, preferred };
 }
-$('chartMode').onchange=renderBreakdown;
-function calendar(){const p=$('period').value;if(p!=='all')month=p;const first=date(month+'-01'),n=new Date(Date.UTC(first.getUTCFullYear(),first.getUTCMonth()+1,0)).getUTCDate(),offset=(first.getUTCDay()+6)%7;$('month').textContent=first.toLocaleDateString('es-ES',{month:'long',year:'numeric',timeZone:'UTC'});$('calendar').replaceChildren(...['L','M','X','J','V','S','D'].map(d=>el('strong',d)));for(let i=0;i<offset;i++)$('calendar').append(el('span'));for(let i=1;i<=n;i++){const d=month+'-'+String(i).padStart(2,'0'),a=shown.filter(e=>e.day===d),b=el('button',i,(!covered.includes(d)?'outside':a.length?'busy':'')+(selected===d?' selected':''));for(const e of a)b.append(el('small',e.mark==='R'?'Refuerzo':e.label));b.onclick=()=>{selected=d;calendar()};$('calendar').append(b)}const a=shown.filter(e=>e.day===selected);$('daydetail').textContent=selected?selected+': '+(a.length?a.map(e=>e.label+' '+(e.start||'?')+'–'+(e.end||'?')).join(' · '):covered.includes(selected)?'Sin turno asignado':'No cubierto por la hoja'):'';$('prev').disabled=$('next').disabled=p!=='all'}
-function move(n){const d=date(month+'-01');d.setUTCMonth(d.getUTCMonth()+n);month=iso(d).slice(0,7);selected='';calendar()}$('prev').onclick=()=>move(-1);$('next').onclick=()=>move(1);$('period').onchange=()=>{selected='';render()};let preferred='';try{preferred=localStorage.getItem('turnos-name')||''}catch{};$('name').onchange=()=>{preferred=$('name').value;try{localStorage.setItem('turnos-name',preferred)}catch{};if(parsed){if(preferred)calculate();else $('result').hidden=true}};$('file').onchange=async()=>{parsed=null;$('result').hidden=true;$('name').disabled=true;$('export').disabled=true;try{const f=$('file').files[0];if(!f)return;if(f.size>15000000)throw Error('Archivo demasiado grande');status('Leyendo documento…');parsed=parse(await unzipDoc(await f.arrayBuffer()),f.name);const names=[...new Set(parsed.assignments.map(a=>a.name))].sort();$('name').replaceChildren(new Option('Selecciona un profesional',''),...names.map(n=>new Option(n,n)));$('name').disabled=false;if(names.includes(preferred))$('name').value=preferred;status('Periodo detectado: '+parsed.dates[0]+' a '+parsed.dates.at(-1)+' · '+parsed.dates.length+' días cubiertos. '+($('name').value?'':'Selecciona un profesional para ver sus turnos.'));if($('name').value)calculate()}catch(e){status(e.message)}};
-function utc(day,time){const target=Date.parse(day+'T'+time+'Z');let guess=target;const f=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Madrid',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});for(let i=0;i<3;i++){const p=Object.fromEntries(f.formatToParts(new Date(guess)).map(x=>[x.type,x.value]));guess+=target-Date.parse(`${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}Z`)}return new Date(guess).toISOString().replace(/[-:]/g,'').replace(/\.\d+Z/,'Z')}
-const esc=s=>s.replace(/\\/g,'\\\\').replace(/\n/g,'\\n').replace(/[,;]/g,'\\$&');function fold(s){let out='',part='';for(const c of s){if(new TextEncoder().encode(part+c).length>75){out+=part+'\r\n';part=' '}part+=c}return out+part}function ics(es){const stamp=new Date().toISOString().replace(/[-:]/g,'').replace(/\.\d+Z/,'Z'),a=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Mis turnos//ES','CALSCALE:GREGORIAN'];for(const e of es){a.push('BEGIN:VEVENT','UID:'+encodeURIComponent(e.id)+'@mis-turnos.local','DTSTAMP:'+stamp,'SUMMARY:'+esc(e.label+(e.mark?' ('+e.mark+')':'')),'LOCATION:'+esc(e.label));if(e.start)a.push('DTSTART:'+utc(e.day,e.start),'DTEND:'+utc(e.endDay,e.end));else a.push('DTSTART;VALUE=DATE:'+e.day.replaceAll('-',''),'DTEND;VALUE=DATE:'+add(e.day,1).replaceAll('-',''),'TRANSP:TRANSPARENT','DESCRIPTION:Horario pendiente de confirmar');a.push('END:VEVENT')}return a.concat('END:VCALENDAR').map(fold).join('\r\n')+'\r\n'}$('export').onclick=()=>{if(shown.some(e=>!e.start)&&!confirm('Hay turnos sin horario. Se exportarán como eventos de día completo. ¿Continuar?'))return;const url=URL.createObjectURL(new Blob([ics(shown)],{type:'text/calendar;charset=utf-8'})),a=el('a');a.href=url;a.download='Turnos_'+$('name').value.replace(/[^\p{L}\p{N}]+/gu,'_')+'_'+shown[0].day+'.ics';a.click();setTimeout(()=>URL.revokeObjectURL(url),60000)};
-if('serviceWorker'in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('sw.js').then(()=>navigator.serviceWorker.ready).then(()=>{$('offline').textContent='Recursos offline preparados'}).catch(()=>{$('offline').textContent='No se pudo preparar el modo offline'});
+
+function initialState() {
+  const { settings, preferred } = readPreferences();
+  return {
+    document: { parsed: null },
+    profile: { preferred, selected: '' },
+    schedule: { events: [] },
+    filters: { period: 'all', chartMode: 'hours' },
+    agenda: { visibleMonth: '', selectedDay: '' },
+    settings
+  };
+}
+
+const state = initialState();
+
+function visibleEvents() {
+  return eventsForPeriod(state.schedule.events, state.filters.period);
+}
+
+function el(tag, txt, cls) {
+  const e = document.createElement(tag);
+  if (txt !== undefined) e.textContent = txt;
+  if (cls) e.className = cls;
+  return e
+}
+
+function line(a, b) {
+  const e = el('div', undefined, 'line');
+  e.append(el('span', a), el('strong', b));
+  return e
+}
+
+function status(s) {
+  $('status').textContent = s
+}
+
+for (const [k, v] of Object.entries(state.settings.rules)) {
+  const l = el('label');
+  l.append(el('span', k));
+  for (let i = 0; i < 2; i++) {
+    const x = el('input');
+    x.type = 'time';
+    x.value = v[i];
+    x.dataset.key = k;
+    x.dataset.index = i;
+    l.append(x)
+  }
+  $('rules').append(l)
+}
+$('holidays').value = state.settings.holidays;
+
+$('save').onclick = () => {
+  for (const x of $('rules').querySelectorAll('input')) {
+    if (!x.value) return alert('Completa todos los horarios.');
+    state.settings.rules[x.dataset.key][+x.dataset.index] = x.value
+  }
+  state.settings.holidays = $('holidays').value;
+  try {
+    localStorage.setItem('turnos-config', JSON.stringify(state.settings));
+    status('Configuración guardada en este dispositivo.')
+  } catch {
+    status('Configuración aplicada, pero no se pudo guardar.')
+  }
+  if (state.document.parsed && state.profile.selected) calculate()
+};
+
+// Del contenedor DOCX solo se extrae word/document.xml.
+async function unzipDoc(buf) {
+  const v = new DataView(buf), b = new Uint8Array(buf);
+  if (v.byteLength < 22 || v.getUint32(0, true) !== 0x04034b50)
+    throw Error('Formato no compatible. Abre el .doc en Word o LibreOffice y guárdalo como .docx.');
+  let e = v.byteLength - 22;
+  while (e >= Math.max(0, v.byteLength - 65557) && v.getUint32(e, true) !== 0x06054b50)
+    e--;
+  if (e < 0 || v.getUint32(e, true) !== 0x06054b50) throw Error('ZIP inválido');
+  let p = v.getUint32(e + 16, true);
+  for (let i = 0; i < v.getUint16(e + 10, true); i++) {
+    if (v.getUint32(p, true) !== 0x02014b50) throw Error('ZIP inválido');
+    const n = v.getUint16(p + 28, true),
+      x = v.getUint16(p + 30, true),
+      c = v.getUint16(p + 32, true),
+      name = new TextDecoder().decode(b.slice(p + 46, p + 46 + n));
+    if (name === 'word/document.xml') {
+      const size = v.getUint32(p + 20, true),
+        raw = v.getUint32(p + 24, true),
+        off = v.getUint32(p + 42, true),
+        method = v.getUint16(p + 10, true);
+      if (raw > 20000000) throw Error('Documento demasiado grande');
+      const start = off + 30 + v.getUint16(off + 26, true) + v.getUint16(off + 28, true);
+      let bytes = b.slice(start, start + size);
+      if (method === 8) {
+        bytes = new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer())
+      } else if (method !== 0) throw Error('Compresión no compatible');
+      return new TextDecoder().decode(bytes)
+    }
+    p += 46 + n + x + c
+  }
+  throw Error('No se encuentra el contenido Word')
+}
+
+const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main',
+  kids = (e, n) => Array.from(e.children).filter(x => x.namespaceURI === W && x.localName === n),
+  attr = (e, n) => e?.getAttributeNS(W, n),
+  celltext = e => kids(e, 'p').map(p => Array.from(p.getElementsByTagNameNS(W, 't')).map(t => t.textContent).join('')).join('\n');
+
+// Expandir columnas combinadas y recuperar el valor anterior en continuaciones verticales.
+function rows(t) {
+  let prev = [];
+  return kids(t, 'tr').map(r => {
+    let a = [], col = 0;
+    for (const c of kids(r, 'tc')) {
+      const pr = kids(c, 'tcPr')[0],
+        span = +(attr(pr && kids(pr, 'gridSpan')[0], 'val') || 1),
+        vm = pr && kids(pr, 'vMerge')[0],
+        txt = vm && attr(vm, 'val') !== 'restart' ? prev[col] || '' : celltext(c);
+      for (let i = 0; i < span; i++)
+        a[col++] = txt
+    }
+    prev = a;
+    return a
+  })
+}
+
+// Contrastar toda la cabecera con una misma semana de lunes a domingo.
+// Las columnas sin número ayudan a situar la semana, pero no aportan cobertura.
+function resolveWeekDates(header, anchor, last) {
+  const numbers = header.slice(1).map(cell => cell.match(/\b(\d{1,2})\b/)?.[1]);
+  const first = numbers.findIndex(n => n !== undefined);
+  if (first < 0) return null;
+
+  const explicit = months.filter(m => header[0].includes(m));
+  const years = header[0].match(/\b20\d{2}\b/g) || [];
+  const dayMonths = header.slice(1).map(cell => months.findIndex(m => cell.includes(m)));
+  const titleMonth = new Date(anchor).toISOString().slice(0, 7);
+  const candidates = [];
+  // Conservar el horizonte de búsqueda de v1.3 y su límite entre tablas.
+  for (let offset = -1; offset < 15; offset++) {
+    const d = new Date(anchor);
+    d.setUTCMonth(d.getUTCMonth() + offset, Number(numbers[first]));
+    if (d.getUTCDate() !== Number(numbers[first]) || (d.getUTCDay() + 6) % 7 !== first) continue;
+    if (last && (iso(d) <= last || d - date(last) > 62 * 86400000)) continue;
+
+    const week = numbers.map((_, i) => add(iso(d), i - first));
+    if (numbers.some((n, i) => n !== undefined && Number(n) !== Number(week[i].slice(-2)))) continue;
+    if (explicit.some(m => !week.some(day => months[Number(day.slice(5, 7)) - 1] === m))) continue;
+    if (years.some(year => !week.some(day => day.startsWith(year)))) continue;
+    if (dayMonths.some((m, i) => m >= 0 && Number(week[i].slice(5, 7)) !== m + 1)) continue;
+    const inTitle = week.some((day, i) => numbers[i] !== undefined && day.startsWith(titleMonth));
+    if (!last && !inTitle && !week.some(day => day.startsWith(titleMonth))
+      && (!explicit.length || offset > 1)) continue;
+    candidates.push({ week, inTitle })
+  }
+
+  // El mes del documento identifica las semanas de ese mes incluso cuando
+  // febrero y marzo comparten días de la semana. No elegir por orden de búsqueda.
+  const primary = candidates.filter(c => c.inTitle);
+  const matches = primary.length ? primary : candidates;
+  if (matches.length !== 1) return null;
+  return matches[0].week.map((day, i) => numbers[i] === undefined ? null : day)
+}
+
+function parse(xml, filename) {
+  const doc = new DOMParser().parseFromString(xml, 'application/xml');
+  if (doc.querySelector('parsererror')) throw Error('XML inválido');
+  const body = doc.getElementsByTagNameNS(W, 'body')[0],
+    title = norm(kids(body, 'p').map(p => p.textContent).join(' ') + ' ' + filename),
+    match = title.match(new RegExp('(' + months.join('|') + ')\\s+(20\\d{2})'));
+  if (!match) throw Error('No se identifica mes y año');
+  const anchor = Date.UTC(+match[2], months.indexOf(match[1]), 1);
+  let last = null, weekNumber = 0, excluded = 0, assignments = [], dates = new Set(), notes = [];
+  for (const t of kids(body, 'tbl')) {
+    const rr = rows(t);
+    let fs = null;
+    for (const r of rr) {
+      const h = r.map(norm);
+      if (h.length === 8 && weekdays.every((d, i) => h[i + 1].startsWith(d))) {
+        weekNumber++;
+        fs = resolveWeekDates(h, anchor, last);
+        if (!fs) {
+          excluded++;
+          notes.push('No se pudo confirmar la fecha de la semana ' + weekNumber
+            + '. Se ha excluido de la cobertura, los totales y el calendario.');
+          continue
+        }
+        for (const f of fs) {
+          if (!f) continue;
+          if (last && (+date(f) - +date(last)) / 86400000 > 7)
+            notes.push('Salto de fechas: ' + last + ' → ' + f);
+          dates.add(f);
+          last = f
+        }
+        continue
+      }
+      if (!fs) continue;
+      if (r.length !== 8) {
+        notes.push('Fila con estructura no reconocida');
+        continue
+      }
+      for (let i = 1; i < 8; i++) {
+        if (!fs[i - 1]) continue;
+        let label = h[0], parts = r[i].split(/[\n/]+/).map(norm).filter(Boolean);
+        const special = parts.find(x => /^(PLANTA|COSTA RICA|REFUERZO(?:\s*\(?\d+\)?)?)$/.test(x));
+        if (special) label = special;
+        for (const part of parts) {
+          if (part === special || /^[-\s]+$/.test(part)) continue;
+          const m = part.match(/^(.*?)(?:\s*\(([^()]*)\))?$/);
+          if (m[1])
+            assignments.push({ day: fs[i - 1], label: label || 'SIN ETIQUETA', name: m[1].trim(), mark: m[2] || '' })
+        }
+      }
+    }
+  }
+  if (!dates.size) throw Error(weekNumber
+    ? 'No se pudo confirmar ninguna fecha. Revisa los meses y días de las cabeceras.'
+    : 'No se encontraron tablas semanales');
+  return { assignments, dates: [...dates].sort(), notes, excluded }
+}
+
+// Cálculos independientes de la interfaz. Cada grupo conserva el UID de v1.3.
+function groupAssignments(assignments, professional) {
+  const name = norm(professional);
+  const groups = new Map();
+  for (const a of assignments) {
+    if (a.name !== name) continue;
+    const id = [name, a.day, a.label, a.mark === 'R' ? 'R' : ''].join('|');
+    const marks = groups.get(id)?.marks ?? new Map();
+    marks.set(a.mark, (marks.get(a.mark) ?? 0) + 1);
+    // La última variante es provisional hasta que se pueda revisar el conflicto.
+    groups.set(id, { ...a, id, marks });
+  }
+  return [...groups.values()];
+}
+
+function scheduleEvent(a, rules, holidaySet) {
+  let key = a.mark === 'R' ? 'REFUERZO R' : a.label;
+  const tomorrow = add(a.day, 1);
+  const weekend = [0, 6].includes(date(tomorrow).getUTCDay());
+  if (key === 'CIP-HOSPIT NOCHE' && (weekend || holidaySet.has(tomorrow))) key = 'NOCHE FESTIVA';
+  const h = rules[key];
+  const type = a.mark === 'R' ? 'Refuerzo'
+    : a.label.includes('NOCHE') ? 'Noche'
+    : a.label.includes('TARDE') ? 'Tarde'
+    : a.label.includes('MANANA') || a.label === 'PLANTA NEO' ? 'Mañana'
+    : 'Sin clasificar';
+  const start = h?.[0], end = h?.[1], endDay = start && end <= start ? tomorrow : a.day;
+  // Duración nominal de reloj, independiente de los cambios de hora en Madrid.
+  const hours = h ? (+new Date(endDay + 'T' + end + 'Z') - +new Date(a.day + 'T' + start + 'Z')) / 3600000 : null;
+  return { ...a, type, start, end, endDay, hours };
+}
+
+function buildEvents(assignments, professional, rules, holidays) {
+  const holidaySet = new Set(holidays.split(/\s+/));
+  return groupAssignments(assignments, professional)
+    .map(a => scheduleEvent(a, rules, holidaySet))
+    .sort((a, b) => (a.day + (a.start || '')).localeCompare(b.day + (b.start || '')));
+}
+
+// Tanto el filtro como las métricas se basan en la fecha de inicio del turno.
+function eventsForPeriod(items, period) {
+  return items.filter(e => period === 'all' || e.day.startsWith(period));
+}
+
+function eventsForDay(items, day) {
+  return items.filter(e => e.day === day);
+}
+
+function totals(items) {
+  return {
+    count: items.length,
+    hours: items.reduce((sum, e) => sum + (e.hours ?? 0), 0),
+    unknown: items.filter(e => e.hours == null).length
+  };
+}
+
+function eventMetrics(items) {
+  const starts = new Map();
+  for (const e of items) starts.set(e.day, (starts.get(e.day) ?? 0) + 1);
+  return {
+    ...totals(items),
+    days: starts.size,
+    multiple: [...starts.values()].filter(count => count > 1).length
+  };
+}
+
+function breakdownData(items, mode) {
+  const types = ['Mañana', 'Tarde', 'Noche', 'Refuerzo', 'Sin clasificar'];
+  const data = types.map(type => ({ type, ...totals(items.filter(e => e.type === type)) }));
+  const total = data.reduce((sum, d) => sum + d[mode], 0);
+  const services = [...new Set(items.map(e => e.label))].map(label => ({
+    label, ...totals(items.filter(e => e.label === label))
+  }));
+  return {
+    data: data.map(d => ({ ...d, percent: total ? Math.round(d[mode] / total * 1000) / 10 : null })),
+    total, services, unknown: data.reduce((sum, d) => sum + d.unknown, 0)
+  };
+}
+
+function repetitionWarning(event) {
+  const { day, label, mark, marks } = event;
+  const describe = value => value ? '(' + value + ')' : 'sin marca';
+  if (marks.size > 1) {
+    const variants = [...marks].map(([value, n]) => describe(value) + ' × ' + n);
+    return day + ' · ' + label + ' aparece con marcas distintas: ' + variants.join(', ')
+      + '. Se cuenta y se exporta solo la última asignación (' + (mark || 'sin marca') + '). Revisa la hoja original.';
+  }
+  const count = marks.get(mark);
+  if (count > 1)
+    return 'Posible duplicado: ' + day + ' · ' + label + ' ' + describe(mark)
+      + ' aparece ' + count + ' veces. Se contabiliza una sola vez.';
+}
+
+function findOverlaps(items) {
+  const pairs = [];
+  for (let i = 0; i < items.length; i++) {
+    for (let j = i + 1; j < items.length; j++) {
+      const a = items[i], b = items[j];
+      if (a.start && b.start && a.day + a.start < b.endDay + b.end && b.day + b.start < a.endDay + a.end)
+        pairs.push([a, b]);
+    }
+  }
+  return pairs;
+}
+
+function eventWarnings(items, notes, holidays) {
+  const warn = [...notes];
+  for (const e of items) {
+    const repetition = repetitionWarning(e);
+    if (repetition) warn.push(repetition);
+    if (!e.start) warn.push('Horario pendiente: ' + e.day + ' ' + e.label);
+    if (e.type === 'Noche' && (e.endDay > '2027-01-10' || !holidays.includes(e.endDay.slice(0, 4))))
+      warn.push('Revisa festivos del año ' + e.endDay.slice(0, 4))
+  }
+  for (const [a, b] of findOverlaps(items))
+    warn.push('Solapamiento: ' + a.day + ' ' + a.label + ' / ' + b.label);
+  return [...new Set(warn)];
+}
+
+// Adaptación al formulario actual. La cobertura incluye días sin asignaciones.
+function calculate() {
+  const { assignments, dates } = state.document.parsed;
+  const { rules, holidays } = state.settings;
+  state.schedule.events = buildEvents(assignments, state.profile.selected, rules, holidays);
+  const periods = [...new Set(dates.map(d => d.slice(0, 7)))];
+  if (!periods.includes(state.filters.period)) state.filters.period = 'all';
+  $('period').replaceChildren(
+    new Option('Todo el documento', 'all'),
+    ...periods.map(m => new Option(m, m))
+  );
+  $('period').value = state.filters.period;
+  state.agenda.visibleMonth = state.filters.period === 'all' ? periods[0] : state.filters.period;
+  $('result').hidden = false;
+  render()
+}
+
+// Resumen, listado y avisos del periodo seleccionado.
+const fmt = n => n.toLocaleString('es-ES');
+
+function render() {
+  const shown = visibleEvents();
+  const metrics = eventMetrics(shown);
+  $('stats').replaceChildren(...[
+    [metrics.count, 'Turnos'],
+    [fmt(metrics.hours) + ' h', 'Horas conocidas'],
+    [metrics.days, 'Días con inicio de turno'],
+    [metrics.multiple, 'Días con varios turnos']
+  ].map(([n, l]) => {
+    const e = el('div', undefined, 'metric');
+    e.append(el('strong', n), el('span', l));
+    return e
+  }));
+  renderBreakdown(shown);
+  $('list').replaceChildren(...shown.map(e => line(
+    e.day + ' · ' + e.label + (e.mark ? ' (' + e.mark + ')' : ''),
+    e.start ? e.start + '–' + e.end + (e.endDay !== e.day ? ' (+1)' : '') : 'Sin horario'
+  )));
+  const warnings = eventWarnings(shown, state.document.parsed.notes, state.settings.holidays);
+  $('warnings').replaceChildren(...warnings.map(w => el('p', w, 'warning')));
+  $('export').disabled = !shown.length;
+  calendar(shown);
+}
+
+function renderBreakdown(shown) {
+  const colors = ['#007ca8', '#bd751c', '#7955b5', '#16836c', '#687680'];
+  const mode = state.filters.chartMode;
+  const { data, total, services, unknown } = breakdownData(shown, mode);
+  const ns = 'http://www.w3.org/2000/svg',
+    svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 160 160');
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', `Distribución: ${fmt(total)} ${mode === 'hours' ? 'horas conocidas' : 'turnos'}`);
+  function node(tag, attrs, txt) {
+    const n = document.createElementNS(ns, tag);
+    for (const [k, v] of Object.entries(attrs))
+      n.setAttribute(k, v);
+    if (txt !== undefined) n.textContent = txt;
+    svg.append(n);
+    return n
+  }
+  const circumference = 2 * Math.PI * 59;
+  node('circle', { cx: 80, cy: 80, r: 59, fill: 'none', stroke: '#e6eef3', 'stroke-width': 19 });
+  let offset = 0;
+  for (const [i, d] of data.entries()) {
+    if (!total || !d[mode]) continue;
+    const length = circumference * d[mode] / total;
+    node('circle', {
+      cx: 80,
+      cy: 80,
+      r: 59,
+      fill: 'none',
+      stroke: colors[i],
+      'stroke-width': 19,
+      'stroke-dasharray': `${length} ${circumference}`,
+      'stroke-dashoffset': -offset,
+      transform: 'rotate(-90 80 80)'
+    });
+    offset += length
+  }
+  node('text', { x: 80, y: 78, 'text-anchor': 'middle', class: 'chart-total' }, fmt(total) + (mode === 'hours' ? ' h' : ''));
+  node('text', { x: 80, y: 95, 'text-anchor': 'middle', class: 'chart-caption' }, mode === 'hours' ? 'Horas conocidas' : 'Turnos');
+  const legend = el('div', undefined, 'chart-legend');
+  for (const [i, d] of data.entries()) {
+    const row = el('div', undefined, 'chart-row'), dot = el('span', undefined, 'chart-dot');
+    dot.style.backgroundColor = colors[i];
+    const info = el('div');
+    info.append(
+      el('strong', d.type),
+      el('small', `${d.count} turnos · ${fmt(d.hours)} h${d.unknown ? ' · ' + d.unknown + ' sin horario' : ''}`)
+    );
+    row.append(dot, info, el('strong', d.percent !== null ? fmt(d.percent) + ' %' : '—'));
+    legend.append(row)
+  }
+  $('bars').replaceChildren(svg, legend);
+  if (unknown)
+    $('bars').append(el('p', `${unknown} turnos sin horario: no incluidos en las horas.`, 'chart-note'));
+  $('services').replaceChildren(...services.map(({ label, count, hours, unknown }) =>
+    line(label, `${count} turnos · ${fmt(hours)} h${unknown ? ' · ' + unknown + ' sin horario' : ''}`)
+  ));
+}
+$('chartMode').onchange = () => {
+  state.filters.chartMode = $('chartMode').value;
+  renderBreakdown(visibleEvents());
+};
+
+// La cobertura procede del documento completo, incluso en días sin asignaciones.
+function calendar(shown = visibleEvents()) {
+  const { visibleMonth: month, selectedDay: selected } = state.agenda;
+  const covered = state.document.parsed.dates;
+  const first = date(month + '-01'),
+    n = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate(),
+    offset = (first.getUTCDay() + 6) % 7;
+  $('month').textContent = first.toLocaleDateString('es-ES', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  $('calendar').replaceChildren(...['L', 'M', 'X', 'J', 'V', 'S', 'D'].map(d => el('strong', d)));
+  for (let i = 0; i < offset; i++)
+    $('calendar').append(el('span'));
+  for (let i = 1; i <= n; i++) {
+    const d = month + '-' + String(i).padStart(2, '0'),
+      a = eventsForDay(shown, d),
+      b = el('button', i, (!covered.includes(d) ? 'outside' : a.length ? 'busy' : '') + (selected === d ? ' selected' : ''));
+    for (const e of a)
+      b.append(el('small', e.mark === 'R' ? 'Refuerzo' : e.label));
+    b.onclick = () => {
+      state.agenda.selectedDay = d;
+      calendar()
+    };
+    $('calendar').append(b)
+  }
+  const a = eventsForDay(shown, selected);
+  $('daydetail').textContent = selected
+    ? selected + ': ' + (a.length
+      ? a.map(e => e.label + ' ' + (e.start || '?') + '–' + (e.end || '?')).join(' · ')
+      : covered.includes(selected) ? 'Sin turno asignado' : 'No cubierto por la hoja')
+    : '';
+  $('prev').disabled = $('next').disabled = state.filters.period !== 'all'
+}
+
+function move(n) {
+  const d = date(state.agenda.visibleMonth + '-01');
+  d.setUTCMonth(d.getUTCMonth() + n);
+  state.agenda.visibleMonth = iso(d).slice(0, 7);
+  state.agenda.selectedDay = '';
+  calendar();
+}
+
+$('prev').onclick = () => move(-1);
+$('next').onclick = () => move(1);
+$('period').onchange = () => {
+  state.filters.period = $('period').value;
+  if (state.filters.period !== 'all') state.agenda.visibleMonth = state.filters.period;
+  state.agenda.selectedDay = '';
+  render();
+};
+
+// Solo una selección explícita modifica la preferencia guardada.
+$('name').onchange = () => {
+  state.profile.selected = $('name').value;
+  state.profile.preferred = state.profile.selected;
+  try {
+    localStorage.setItem('turnos-name', state.profile.preferred);
+  } catch { }
+  if (state.document.parsed && state.profile.selected) {
+    calculate();
+  } else {
+    state.schedule.events = [];
+    $('result').hidden = true;
+  }
+};
+
+$('file').onchange = async () => {
+  state.document.parsed = null;
+  state.profile.selected = '';
+  state.schedule.events = [];
+  $('result').hidden = true;
+  $('name').disabled = true;
+  $('export').disabled = true;
+  try {
+    const f = $('file').files[0];
+    if (!f) return;
+    if (f.size > 15000000) throw Error('Archivo demasiado grande');
+    status('Leyendo documento…');
+    const parsed = parse(await unzipDoc(await f.arrayBuffer()), f.name);
+    state.document.parsed = parsed;
+    const names = [...new Set(parsed.assignments.map(a => a.name))].sort();
+    $('name').replaceChildren(new Option('Selecciona un profesional', ''), ...names.map(n => new Option(n, n)));
+    $('name').disabled = false;
+    const { preferred } = state.profile;
+    state.profile.selected = names.includes(preferred) ? preferred : '';
+    $('name').value = state.profile.selected;
+    status(
+      'Periodo detectado: ' + parsed.dates[0] + ' a ' + parsed.dates.at(-1)
+      + ' · ' + parsed.dates.length + ' días cubiertos. '
+      + (parsed.excluded ? 'Semanas excluidas por fechas sin confirmar: ' + parsed.excluded + '. ' : '')
+      + (state.profile.selected ? '' : 'Selecciona un profesional para ver sus turnos.')
+    );
+    if (state.profile.selected) calculate()
+  } catch (e) {
+    status(e.message)
+  }
+};
+
+// Convertir la hora de Madrid a UTC únicamente para la exportación ICS.
+function utc(day, time) {
+  const target = Date.parse(day + 'T' + time + 'Z');
+  let guess = target;
+  const f = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Europe/Madrid',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23'
+  });
+  for (let i = 0; i < 3; i++) {
+    const p = Object.fromEntries(f.formatToParts(new Date(guess)).map(x => [x.type, x.value]));
+    guess += target - Date.parse(`${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}Z`)
+  }
+  return new Date(guess).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z/, 'Z')
+}
+
+const esc = s => s.replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/[,;]/g, '\\$&');
+
+// El límite de 75 octetos incluye el espacio inicial de las líneas de continuación.
+function fold(s) {
+  let out = '', part = '';
+  for (const c of s) {
+    if (new TextEncoder().encode(part + c).length > 75) {
+      out += part + '\r\n';
+      part = ' '
+    }
+    part += c
+  }
+  return out + part
+}
+
+function ics(es, now = new Date()) {
+  const stamp = now.toISOString().replace(/[-:]/g, '').replace(/\.\d+Z/, 'Z'),
+    a = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Mis turnos//ES', 'CALSCALE:GREGORIAN'];
+  for (const e of es) {
+    a.push(
+      'BEGIN:VEVENT',
+      'UID:' + encodeURIComponent(e.id) + '@mis-turnos.local',
+      'DTSTAMP:' + stamp,
+      'SUMMARY:' + esc(e.label + (e.mark ? ' (' + e.mark + ')' : '')),
+      'LOCATION:' + esc(e.label)
+    );
+    if (e.start)
+      a.push('DTSTART:' + utc(e.day, e.start), 'DTEND:' + utc(e.endDay, e.end));
+    else
+      a.push(
+        'DTSTART;VALUE=DATE:' + e.day.replaceAll('-', ''),
+        'DTEND;VALUE=DATE:' + add(e.day, 1).replaceAll('-', ''),
+        'TRANSP:TRANSPARENT',
+        'DESCRIPTION:Horario pendiente de confirmar'
+      );
+    a.push('END:VEVENT')
+  }
+  return a.concat('END:VCALENDAR').map(fold).join('\r\n') + '\r\n'
+}
+
+function prepareExport(items, professional) {
+  return {
+    conflicts: items.filter(e => e.marks.size > 1).length,
+    hasPending: items.some(e => !e.start),
+    filename: items.length
+      ? 'Turnos_' + professional.replace(/[^\p{L}\p{N}]+/gu, '_') + '_' + items[0].day + '.ics'
+      : null
+  };
+}
+
+$('export').onclick = () => {
+  const shown = visibleEvents();
+  const { conflicts, hasPending, filename } = prepareExport(shown, state.profile.selected);
+  if (!filename) return;
+  if (conflicts && !confirm('Turnos con marcas distintas: ' + conflicts
+    + '. Solo se exportará la última asignación de cada turno afectado. ¿Continuar?'))
+    return;
+  if (hasPending && !confirm('Hay turnos sin horario. Se exportarán como eventos de día completo. ¿Continuar?'))
+    return;
+  const url = URL.createObjectURL(new Blob([ics(shown)], { type: 'text/calendar;charset=utf-8' })),
+    a = el('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60000)
+};
+
+// Registro de la PWA cuando se sirve desde un origen compatible.
+if ('serviceWorker' in navigator && location.protocol !== 'file:')
+  navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready).then(() => {
+    $('offline').textContent = 'Recursos offline preparados'
+  }).catch(() => {
+    $('offline').textContent = 'No se pudo preparar el modo offline'
+  });
