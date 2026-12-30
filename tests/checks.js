@@ -17,12 +17,18 @@
     $(id).value = value;
     $(id).onchange();
   }
-  async function load(key) {
+  async function load(key, reject = false) {
     const bytes = Uint8Array.from(atob(samples[key]), c => c.charCodeAt(0));
     const transfer = new DataTransfer();
     transfer.items.add(new File([bytes], key + '.docx'));
     $('file').files = transfer.files;
     await $('file').onchange();
+    if (reject) {
+      check(key + ' sin fechas exportables',
+        [parsed === null, $('export').disabled, $('status').textContent.includes('confirmar')],
+        [true, true, true]);
+      return;
+    }
     if (!parsed) throw Error(key + ' ' + $('status').textContent);
     select('name', 'TEST-01');
     select('period', 'all');
@@ -86,13 +92,44 @@
         ics(events).includes('DTSTART:' + start + '\r\nDTEND:' + end)], [11, true]);
     }
     await load('ambiguo');
-    check('marzo sin mes en cabecera', events[0].day, '2026-02-28', 'INC-001');
+    if (baseline) check('marzo sin mes en cabecera', events[0].day, '2026-02-28', 'INC-001');
+    else check('marzo sin mes en cabecera', [events[0].day, covered[0], covered.at(-1),
+      ics(events).includes('DTSTART:20260328T210000Z')], ['2026-03-28', '2026-03-23', '2026-03-29', true]);
     await load('servicios');
     check('servicios y variante pendiente', events.map(e => e.start ? e.start + '-' + e.end : null),
       ['08:30-15:00', '15:00-22:00', '15:00-21:00', '08:00-15:00', '15:00-21:00', '16:00-23:00', null]);
     await load('duplicado');
     check('colisión sin aviso', [parsed.assignments.length, events.length,
       events[0].mark, $('warnings').textContent], [2, 1, 'P', ''], 'INC-002');
+    if (!baseline) {
+      for (const [key, count, first, last, day] of [
+        ['inicio', 7, '2026-03-30', '2026-04-05', '2026-03-30'],
+        ['fin', 7, '2026-04-27', '2026-05-03', '2026-05-03'],
+        ['bisiesto', 7, '2024-02-26', '2024-03-03', '2024-02-29'],
+        ['parcial', 5, '2026-03-24', '2026-03-28', '2026-03-28'],
+        ['continuas', 28, '2026-03-02', '2026-03-29', '2026-03-02'],
+        ['salto', 14, '2026-04-06', '2026-04-26', '2026-04-06']
+      ]) {
+        await load(key);
+        check(key, [covered.length, covered[0], covered.at(-1), events[0].day],
+          [count, first, last, day]);
+      }
+      check('salto con aviso', $('warnings').textContent.includes('Salto de fechas'), true);
+      for (const key of ['contradiccion', 'incierto', 'desorden']) {
+        await load(key);
+        check(key + ' excluido de cobertura, resumen e ICS', [covered.length, metrics()[0],
+          (ics(shown).match(/BEGIN:VEVENT/g) || []).length, $('warnings').textContent.includes('confirmar')],
+          [7, '1', 1, true]);
+      }
+      await load('invalido', true);
+      await load('sinfecha', true);
+      await load('columna', true);
+      await load('otroano', true);
+      await load('recuperar');
+      check('semanas válidas antes y después de la excluida',
+        [events.map(e => e.day), covered.length, $('status').textContent.includes('sin confirmar: 1')],
+        [['2026-04-06', '2026-04-20'], 14, true]);
+    }
   } catch (error) {
     failures++;
     report.push('ERROR ' + error.message);

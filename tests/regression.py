@@ -60,7 +60,7 @@ def word(title, tables):
     return buf.getvalue()
 
 
-def fixtures():
+def fixtures(baseline=False):
     yield 'cruce', word('DICIEMBRE 2026', week('2026-12-28',
         ('CIP-CIN MANANA', {0: A + '/' + B}), ('PLANTA NEO', {0: A}),
         ('HOSPITAL TARDE', {1: A + ' (P)', 5: A + ' (R)'}),
@@ -83,6 +83,29 @@ def fixtures():
               'COSTA RICA MANANA']
     yield 'servicios', word('FEBRERO 2027', week('2027-02-01',
         *((label, {i: A}) for i, label in enumerate(labels))))
+    if baseline:
+        return
+
+    def shift(start, month='', day=0):
+        table = week(start, ('HOSPITAL TARDE', {day: A}))
+        return table.replace('<w:t></w:t>', f'<w:t>{month}</w:t>', 1)
+
+    yield 'inicio', word('ABRIL 2026', shift('2026-03-30', 'ABRIL'))
+    yield 'fin', word('ABRIL 2026', shift('2026-04-27', day=6))
+    yield 'bisiesto', word('FEBRERO 2024', shift('2024-02-26', 'FEBRERO', 3))
+    yield 'invalido', word('FEBRERO 2026', shift('2026-03-23', 'FEBRERO', 6))
+    yield 'parcial', word('MARZO 2026', shift('2026-03-23', day=5)
+                           .replace('LUNES 23', 'LUNES').replace('DOMINGO 29', 'DOMINGO'))
+    yield 'continuas', word('MARZO 2026', ''.join(shift(f'2026-03-{d:02}') for d in (2, 9, 16, 23)))
+    yield 'salto', word('ABRIL 2026', shift('2026-04-06') + shift('2026-04-20'))
+    yield 'contradiccion', word('ABRIL 2026', shift('2026-04-06') + shift('2026-04-13', 'MAYO'))
+    yield 'incierto', word('ENERO 2026', shift('2026-01-26') + shift('2026-02-02'))
+    yield 'desorden', word('ABRIL 2026', shift('2026-04-13') + shift('2026-04-06'))
+    yield 'sinfecha', word('ABRIL 2026', shift('2026-04-06').replace('JUEVES 9', 'JUEVES 31'))
+    yield 'columna', word('ABRIL 2026', shift('2026-04-06').replace('LUNES 6', 'LUNES 6 MAYO'))
+    yield 'otroano', word('ABRIL 2026', shift('2026-04-06', 'ABRIL 2025'))
+    yield 'recuperar', word('ABRIL 2026', shift('2026-04-06') + shift('2026-04-13', 'MAYO')
+                            + shift('2026-04-20'))
 
 
 def main():
@@ -98,13 +121,14 @@ def main():
             (folder / name).write_bytes(data)
         json.loads((folder / 'manifest.json').read_text())
         files = {}
-        for key, doc in fixtures():
+        for key, doc in fixtures(args.baseline):
             (folder / (key + '.docx')).write_bytes(doc)
             files[key] = base64.b64encode(doc).decode()
         page = folder / 'index.html'
         page.write_text(page.read_text().replace('</body>', '<script src="checks.js"></script></body>'))
         checks = Path(__file__).with_name('checks.js').read_text()
-        (folder / 'checks.js').write_text('const samples=' + json.dumps(files) + ';\n' + checks)
+        (folder / 'checks.js').write_text('const baseline=' + json.dumps(args.baseline)
+                                          + ', samples=' + json.dumps(files) + ';\n' + checks)
         result = subprocess.run([args.chrome, '--headless', '--no-first-run', '--no-default-browser-check',
             '--disable-background-networking', '--disable-sync', '--disable-extensions',
             '--host-resolver-rules=MAP * ~NOTFOUND', '--user-data-dir=' + str(folder / 'profile'),

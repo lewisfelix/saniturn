@@ -1,4 +1,4 @@
-const CACHE = 'mis-turnos-v1.3-stats';
+const CACHE = 'mis-turnos-v2-inc001';
 const FILES = ['./', 'index.html', 'app.js', 'style.css', 'manifest.json', 'icon.png', 'icon-512.png'];
 
 self.addEventListener('install', e => e.waitUntil(

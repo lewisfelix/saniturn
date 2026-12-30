@@ -149,6 +149,44 @@ function rows(t) {
   })
 }
 
+// Contrastar toda la cabecera con una misma semana de lunes a domingo.
+// Las columnas sin número ayudan a situar la semana, pero no aportan cobertura.
+function resolveWeekDates(header, anchor, last) {
+  const numbers = header.slice(1).map(cell => cell.match(/\b(\d{1,2})\b/)?.[1]);
+  const first = numbers.findIndex(n => n !== undefined);
+  if (first < 0) return null;
+
+  const explicit = months.filter(m => header[0].includes(m));
+  const years = header[0].match(/\b20\d{2}\b/g) || [];
+  const dayMonths = header.slice(1).map(cell => months.findIndex(m => cell.includes(m)));
+  const titleMonth = new Date(anchor).toISOString().slice(0, 7);
+  const candidates = [];
+  // Conservar el horizonte de búsqueda de v1.3 y su límite entre tablas.
+  for (let offset = -1; offset < 15; offset++) {
+    const d = new Date(anchor);
+    d.setUTCMonth(d.getUTCMonth() + offset, Number(numbers[first]));
+    if (d.getUTCDate() !== Number(numbers[first]) || (d.getUTCDay() + 6) % 7 !== first) continue;
+    if (last && (iso(d) <= last || d - date(last) > 62 * 86400000)) continue;
+
+    const week = numbers.map((_, i) => add(iso(d), i - first));
+    if (numbers.some((n, i) => n !== undefined && Number(n) !== Number(week[i].slice(-2)))) continue;
+    if (explicit.some(m => !week.some(day => months[Number(day.slice(5, 7)) - 1] === m))) continue;
+    if (years.some(year => !week.some(day => day.startsWith(year)))) continue;
+    if (dayMonths.some((m, i) => m >= 0 && Number(week[i].slice(5, 7)) !== m + 1)) continue;
+    const inTitle = week.some((day, i) => numbers[i] !== undefined && day.startsWith(titleMonth));
+    if (!last && !inTitle && !week.some(day => day.startsWith(titleMonth))
+      && (!explicit.length || offset > 1)) continue;
+    candidates.push({ week, inTitle })
+  }
+
+  // El mes del documento identifica las semanas de ese mes incluso cuando
+  // febrero y marzo comparten días de la semana. No elegir por orden de búsqueda.
+  const primary = candidates.filter(c => c.inTitle);
+  const matches = primary.length ? primary : candidates;
+  if (matches.length !== 1) return null;
+  return matches[0].week.map((day, i) => numbers[i] === undefined ? null : day)
+}
+
 function parse(xml, filename) {
   const doc = new DOMParser().parseFromString(xml, 'application/xml');
   if (doc.querySelector('parsererror')) throw Error('XML inválido');
@@ -157,37 +195,27 @@ function parse(xml, filename) {
     match = title.match(new RegExp('(' + months.join('|') + ')\\s+(20\\d{2})'));
   if (!match) throw Error('No se identifica mes y año');
   const anchor = Date.UTC(+match[2], months.indexOf(match[1]), 1);
-  let last = null, assignments = [], dates = new Set(), notes = [];
+  let last = null, weekNumber = 0, excluded = 0, assignments = [], dates = new Set(), notes = [];
   for (const t of kids(body, 'tbl')) {
     const rr = rows(t);
     let fs = null;
     for (const r of rr) {
       const h = r.map(norm);
       if (h.length === 8 && weekdays.every((d, i) => h[i + 1].startsWith(d))) {
-        fs = [];
-        const headerMonths = months.filter(m => h[0].includes(m));
-        for (let i = 0; i < 7; i++) {
-          const m = h[i + 1].match(/\b(\d{1,2})\b/);
-          if (!m) {
-            fs.push(null);
-            continue
-          }
-          const candidates = [];
-          for (let j = -1; j < 15; j++) {
-            const a = new Date(anchor);
-            a.setUTCMonth(a.getUTCMonth() + j);
-            const d = new Date(Date.UTC(a.getUTCFullYear(), a.getUTCMonth(), +m[1]));
-            if (d.getUTCDate() === +m[1] && (d.getUTCDay() + 6) % 7 === i && (!last || iso(d) > last))
-              candidates.push(iso(d))
-          }
-          const f = (!last && headerMonths.length === 1 ? candidates.find(x => +x.slice(5, 7) === months.indexOf(headerMonths[0]) + 1) : null) || candidates[0];
-          if (!f || last && (+date(f) - +date(last)) / 86400000 > 62)
-            throw Error('Fecha ambigua: ' + h[i + 1]);
+        weekNumber++;
+        fs = resolveWeekDates(h, anchor, last);
+        if (!fs) {
+          excluded++;
+          notes.push('No se pudo confirmar la fecha de la semana ' + weekNumber
+            + '. Se ha excluido de la cobertura, los totales y el calendario.');
+          continue
+        }
+        for (const f of fs) {
+          if (!f) continue;
           if (last && (+date(f) - +date(last)) / 86400000 > 7)
             notes.push('Salto de fechas: ' + last + ' → ' + f);
-          last = f;
           dates.add(f);
-          fs.push(f)
+          last = f
         }
         continue
       }
@@ -210,8 +238,10 @@ function parse(xml, filename) {
       }
     }
   }
-  if (!dates.size) throw Error('No se encontraron tablas semanales');
-  return { assignments, dates: [...dates].sort(), notes }
+  if (!dates.size) throw Error(weekNumber
+    ? 'No se pudo confirmar ninguna fecha. Revisa los meses y días de las cabeceras.'
+    : 'No se encontraron tablas semanales');
+  return { assignments, dates: [...dates].sort(), notes, excluded }
 }
 
 // Calcular las asignaciones del profesional antes de aplicar el filtro de periodo.
@@ -449,6 +479,7 @@ $('file').onchange = async () => {
     status(
       'Periodo detectado: ' + parsed.dates[0] + ' a ' + parsed.dates.at(-1)
       + ' · ' + parsed.dates.length + ' días cubiertos. '
+      + (parsed.excluded ? 'Semanas excluidas por fechas sin confirmar: ' + parsed.excluded + '. ' : '')
       + ($('name').value ? '' : 'Selecciona un profesional para ver sus turnos.')
     );
     if ($('name').value) calculate()
