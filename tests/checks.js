@@ -35,6 +35,21 @@
   }
   const metrics = () => [...$('stats').querySelectorAll('strong')].map(e => e.textContent);
   const unfold = data => data.replace(/\r\n /g, '');
+  // Exercise the real export handler without writing a calendar to disk.
+  function exportAttempt(accept) {
+    const prompts = [];
+    let clicks = 0;
+    const confirm = window.confirm, click = HTMLAnchorElement.prototype.click;
+    try {
+      window.confirm = message => { prompts.push(message); return accept; };
+      HTMLAnchorElement.prototype.click = () => { clicks++; };
+      $('export').click();
+      return [prompts.length, prompts.some(s => s.includes('marcas distintas')), clicks];
+    } finally {
+      window.confirm = confirm;
+      HTMLAnchorElement.prototype.click = click;
+    }
+  }
   try {
     // Synthetic holiday list, independent of the unverified shipping list.
     $('holidays').value = '2026-12-31';
@@ -99,9 +114,39 @@
     check('servicios y variante pendiente', events.map(e => e.start ? e.start + '-' + e.end : null),
       ['08:30-15:00', '15:00-22:00', '15:00-21:00', '08:00-15:00', '15:00-21:00', '16:00-23:00', null]);
     await load('duplicado');
-    check('colisión sin aviso', [parsed.assignments.length, events.length,
+    if (baseline) check('colisión sin aviso', [parsed.assignments.length, events.length,
       events[0].mark, $('warnings').textContent], [2, 1, 'P', ''], 'INC-002');
     if (!baseline) {
+      const notices = () => $('warnings').textContent;
+      const uids = () => unfold(ics(shown)).match(/^UID:.*$/gm) || [];
+      check('colisión conserva última marca y UID', [events.length, events[0].mark,
+        notices().includes('marcas distintas'), notices().includes('sin marca'), notices().includes('(P)'), uids()],
+        [1, 'P', true, true, true, ['UID:TEST-01%7C2027-02-01%7CHOSPITAL%20TARDE%7C@mis-turnos.local']]);
+      check('cancelar por colisión', exportAttempt(false), [1, true, 0]);
+      check('aceptar tras aviso', exportAttempt(true), [1, true, 1]);
+      await load('repetidos');
+      check('dos y tres repeticiones exactas', [metrics(), uids().length, $('warnings').children.length,
+        notices().includes('2 veces'), notices().includes('3 veces'), notices().includes('(P)')],
+        [['2', '14 h', '2', '0'], 2, 2, true, true, true]);
+      check('repeticiones sin colisión', exportAttempt(false), [0, false, 1]);
+      await load('variantes');
+      select('period', '2026-04');
+      check('orden inverso y filtro abril', [shown[0].mark, notices().includes('marcas distintas'),
+        notices().includes('2026-05-01'), uids().length], ['', true, false, 1]);
+      select('name', 'TEST-02');
+      check('aislamiento del profesional', [notices(), exportAttempt(false)], ['', [0, false, 1]]);
+      select('name', 'TEST-01');
+      select('period', '2026-05');
+      check('mayo excluye la colisión de abril', [notices().includes('2026-05-01'),
+        notices().includes('2026-04-27'), exportAttempt(false)], [true, false, [0, false, 1]]);
+      await load('multiples');
+      check('R separado, servicios consecutivos y solapamiento', [metrics(), new Set(uids()).size,
+        $('warnings').children.length, notices().includes('Solapamiento: 2026-04-06')],
+        [['4', '32,5 h', '2', '2'], 4, 1, true]);
+      await load('mixto');
+      check('repetición y marcas distintas en un turno sin horario', [notices().includes('sin marca × 2'),
+        notices().includes('(P) × 1'), notices().includes('Horario pendiente'), exportAttempt(true)],
+        [true, true, true, [2, true, 1]]);
       for (const [key, count, first, last, day] of [
         ['inicio', 7, '2026-03-30', '2026-04-05', '2026-03-30'],
         ['fin', 7, '2026-04-27', '2026-05-03', '2026-05-03'],

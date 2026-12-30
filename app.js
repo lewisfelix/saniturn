@@ -260,11 +260,15 @@ function calculate() {
           : a.label.includes('TARDE') ? 'Tarde' : a.label.includes('MANANA') || a.label === 'PLANTA NEO' ? 'Mañana' : 'Sin clasificar';
     let start = h?.[0], end = h?.[1], endDay = start && end <= start ? tomorrow : a.day;
     const id = [name, a.day, a.label, a.mark === 'R' ? 'R' : ''].join('|');
+    // Conservar la última asignación de cada UID y contar las marcas normalizadas.
+    const marks = map.get(id)?.marks ?? new Map();
+    marks.set(a.mark, (marks.get(a.mark) ?? 0) + 1);
     map.set(
       id,
       {
         ...a,
         id,
+        marks,
         type,
         start,
         end,
@@ -288,6 +292,20 @@ function calculate() {
 // Resumen, listado y avisos del periodo seleccionado.
 const fmt = n => n.toLocaleString('es-ES');
 
+function repetitionWarning(event) {
+  const { day, label, mark, marks } = event;
+  const describe = value => value ? '(' + value + ')' : 'sin marca';
+  if (marks.size > 1) {
+    const variants = [...marks].map(([value, n]) => describe(value) + ' × ' + n);
+    return day + ' · ' + label + ' aparece con marcas distintas: ' + variants.join(', ')
+      + '. Se cuenta y se exporta solo la última asignación (' + (mark || 'sin marca') + '). Revisa la hoja original.';
+  }
+  const count = marks.get(mark);
+  if (count > 1)
+    return 'Posible duplicado: ' + day + ' · ' + label + ' ' + describe(mark)
+      + ' aparece ' + count + ' veces. Se contabiliza una sola vez.';
+}
+
 function render() {
   const p = $('period').value;
   shown = events.filter(e => p === 'all' || e.day.startsWith(p));
@@ -309,6 +327,8 @@ function render() {
   )));
   let warn = [...parsed.notes];
   for (const e of shown) {
+    const repetition = repetitionWarning(e);
+    if (repetition) warn.push(repetition);
     if (!e.start) warn.push('Horario pendiente: ' + e.day + ' ' + e.label);
     if (e.type === 'Noche' && (e.endDay > '2027-01-10' || !holidays.includes(e.endDay.slice(0, 4))))
       warn.push('Revisa festivos del año ' + e.endDay.slice(0, 4))
@@ -549,6 +569,10 @@ function ics(es) {
 }
 
 $('export').onclick = () => {
+  const conflicts = shown.filter(e => e.marks.size > 1).length;
+  if (conflicts && !confirm('Turnos con marcas distintas: ' + conflicts
+    + '. Solo se exportará la última asignación de cada turno afectado. ¿Continuar?'))
+    return;
   if (shown.some(e => !e.start) && !confirm('Hay turnos sin horario. Se exportarán como eventos de día completo. ¿Continuar?'))
     return;
   const url = URL.createObjectURL(new Blob([ics(shown)], { type: 'text/calendar;charset=utf-8' })),

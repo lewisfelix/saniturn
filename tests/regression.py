@@ -86,6 +86,16 @@ def fixtures(baseline=False):
     if baseline:
         return
 
+    yield 'repetidos', word('ABRIL 2026', week('2026-04-06',
+        ('HOSPITAL TARDE', {0: A + '/' + A, 1: '/'.join([A + ' (P)'] * 3)})))
+    yield 'variantes', word('ABRIL 2026', week('2026-04-27',
+        ('HOSPITAL TARDE', {0: A + ' (P)/' + A + '/' + B, 4: A + '/' + A})))
+    yield 'multiples', word('ABRIL 2026', week('2026-04-06',
+        ('HOSPITAL TARDE', {0: A + '/' + A + ' (R)', 1: A}),
+        ('CONSULTA MANANA', {1: A})))
+    yield 'mixto', word('ABRIL 2026', week('2026-04-06',
+        ('PENDIENTE', {0: A + '/' + A + '/' + A + ' (P)'})))
+
     def shift(start, month='', day=0):
         table = week(start, ('HOSPITAL TARDE', {day: A}))
         return table.replace('<w:t></w:t>', f'<w:t>{month}</w:t>', 1)
