@@ -1,4 +1,4 @@
-# Mis turnos v1.0 — primera versión de prueba
+# Saniturn v1.0 — primera versión de prueba
 
 ## Publicación en GitHub Pages
 1. Crea un repositorio nuevo (por ejemplo `mis-turnos`) en GitHub. Para Pages gratuito normalmente será público. No subas hojas de turnos, calendarios personales ni capturas con datos reales.
@@ -17,3 +17,6 @@ No hay backend, dependencias externas, analítica ni carga de documentos. El lec
 
 ## Pruebas
 Se ejecutó el lector y el generador ICS en Chromium mediante una página de prueba con los dos documentos reales (el DOC convertido localmente a DOCX): septiembre 23 eventos, 174 h; diciembre-enero 20 eventos, 157 h. Se revisó el listado contra las hojas. La navegación a localhost y file:// estaba bloqueada en el entorno de pruebas; no se ha verificado el despliegue real, service worker, CSP en producción ni Safari/iOS. Antes de usar en producción, probar modo avión, importación ICS, festivos y ausencia de peticiones externas. Ningún documento real ni nombre de trabajador está incluido en el paquete.
+
+### v1.3
+Desglose plegable por horas o turnos, con gráfico circular y detalle por servicio. Las horas desconocidas se indican aparte.
