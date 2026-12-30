@@ -1,0 +1,105 @@
+'use strict';
+(async () => {
+  const report = [];
+  let failures = 0;
+  let passed = 0;
+  let reproduced = 0;
+  function check(label, actual, expected, issue = '') {
+    const pass = JSON.stringify(actual) === JSON.stringify(expected);
+    if (!pass) failures++;
+    else if (issue) reproduced++;
+    else passed++;
+    const status = !pass ? 'ERROR' : issue ? 'REPRODUCIDO ' + issue : 'OK';
+    report.push(status + ' ' + label + ' ' + JSON.stringify(actual)
+      + (pass ? '' : ' esperado ' + JSON.stringify(expected)));
+  }
+  function select(id, value) {
+    $(id).value = value;
+    $(id).onchange();
+  }
+  async function load(key) {
+    const bytes = Uint8Array.from(atob(samples[key]), c => c.charCodeAt(0));
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([bytes], key + '.docx'));
+    $('file').files = transfer.files;
+    await $('file').onchange();
+    if (!parsed) throw Error(key + ' ' + $('status').textContent);
+    select('name', 'TEST-01');
+    select('period', 'all');
+  }
+  const metrics = () => [...$('stats').querySelectorAll('strong')].map(e => e.textContent);
+  const unfold = data => data.replace(/\r\n /g, '');
+  try {
+    // Synthetic holiday list, independent of the unverified shipping list.
+    $('holidays').value = '2026-12-31';
+    $('save').click();
+    await load('cruce');
+    check('cobertura parcial', [covered.length, covered[0], covered.at(-1)],
+      [14, '2026-12-28', '2027-01-10']);
+    check('métricas', metrics(), ['8', '64,5 h', '7', '1']);
+    check('horarios y marcas', events.map(e => [e.mark, e.start, e.end, e.hours]), [
+      ['', '08:30', '15:00', 6.5], ['', '08:30', '15:00', 6.5],
+      ['P', '15:00', '22:00', 7], ['', '22:00', '09:00', 11],
+      ['', undefined, undefined, null], ['', '22:00', '09:00', 11],
+      ['R', '09:00', '21:00', 12], ['', '22:00', '08:30', 10.5]
+    ]);
+    check('noches por fecha de fin', events.filter(e => e.type === 'Noche').map(e => e.endDay),
+      ['2026-12-31', '2027-01-02', '2027-01-04']);
+    const warnings = $('warnings').textContent;
+    check('solapamiento y pendiente', [warnings.includes('Solapamiento: 2026-12-28'),
+      warnings.includes('Horario pendiente: 2026-12-31')], [true, true]);
+    check('donut horas', $('bars').querySelector('.chart-total').textContent, '64,5 h');
+    select('chartMode', 'count');
+    check('donut turnos y porcentaje', [$('bars').querySelector('.chart-total').textContent,
+      $('bars').textContent.includes('37,5 %')], ['8', true]);
+    check('desglose servicio', $('services').textContent.includes('CIP-HOSPIT NOCHE3 turnos · 32,5 h'), true);
+    const raw = ics(shown), calendarText = unfold(raw);
+    check('ICS eventos y líneas', [calendarText.match(/BEGIN:VEVENT/g).length,
+      raw.split('\r\n').every(l => new TextEncoder().encode(l).length <= 75),
+      raw.endsWith('END:VCALENDAR\r\n')], [8, true, true]);
+    check('ICS pendiente v1.3', calendarText.includes('DTSTART;VALUE=DATE:20261231\r\nDTEND;VALUE=DATE:20270101\r\nTRANSP:TRANSPARENT'), true);
+    const uid = 'UID:TEST-01%7C2027-01-02%7CHOSPITAL%20TARDE%7CR@mis-turnos.local';
+    check('UID refuerzo', calendarText.includes(uid), true);
+    select('period', '2026-12');
+    check('diciembre', metrics(), ['5', '31 h', '4', '1']);
+    check('ICS diciembre', ics(shown).match(/BEGIN:VEVENT/g).length, 5);
+    select('period', '2027-01');
+    check('enero', metrics(), ['3', '33,5 h', '3', '0']);
+    check('UID estable y UTC enero', [unfold(ics(shown)).includes(uid),
+      ics(shown).includes('DTSTART:20270103T210000Z\r\nDTEND:20270104T073000Z')], [true, true]);
+    for (const [day, expected] of [[4, 'Sin turno asignado'], [11, 'No cubierto por la hoja']]) {
+      $('calendar').querySelectorAll('button')[day - 1].click();
+      check('día ' + day, $('daydetail').textContent.split(': ')[1], expected);
+    }
+    select('name', 'TEST-02');
+    check('cambio de profesional y filtro', [events.length, shown.length, shown[0].day,
+      events.every(e => e.name === 'TEST-02')], [2, 1, '2027-01-04', true]);
+    await load('combinadas');
+    check('mes completo', [covered.length, covered[0], covered.at(-1)], [28, '2027-02-01', '2027-02-28']);
+    check('vertical', events.map(e => e.label), ['PLANTA NEO', 'PLANTA NEO']);
+    select('name', 'TEST-02');
+    check('horizontal', events.map(e => e.day), ['2027-02-01', '2027-02-02']);
+    for (const [key, start, end] of [['verano', '20260328T210000Z', '20260329T070000Z'],
+                                      ['invierno', '20261024T200000Z', '20261025T080000Z']]) {
+      await load(key);
+      check(key + ' nominal y UTC', [events[0].hours,
+        ics(events).includes('DTSTART:' + start + '\r\nDTEND:' + end)], [11, true]);
+    }
+    await load('ambiguo');
+    check('marzo sin mes en cabecera', events[0].day, '2026-02-28', 'INC-001');
+    await load('servicios');
+    check('servicios y variante pendiente', events.map(e => e.start ? e.start + '-' + e.end : null),
+      ['08:30-15:00', '15:00-22:00', '15:00-21:00', '08:00-15:00', '15:00-21:00', '16:00-23:00', null]);
+    await load('duplicado');
+    check('colisión sin aviso', [parsed.assignments.length, events.length,
+      events[0].mark, $('warnings').textContent], [2, 1, 'P', ''], 'INC-002');
+  } catch (error) {
+    failures++;
+    report.push('ERROR ' + error.message);
+  }
+  const output = document.createElement('pre');
+  output.id = 'report';
+  report.push(`${passed} funcionales superadas, ${reproduced} defectos reproducidos, ${failures} fallos inesperados`);
+  output.textContent = report.concat(failures ? 'ERROR' : 'OK').join('\n');
+  document.body.replaceChildren(output);
+})();
