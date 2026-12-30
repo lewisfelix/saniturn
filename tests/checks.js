@@ -174,6 +174,44 @@
       check('semanas válidas antes y después de la excluida',
         [events.map(e => e.day), covered.length, $('status').textContent.includes('sin confirmar: 1')],
         [['2026-04-06', '2026-04-20'], 14, true]);
+
+      // Independent inputs: the form still shows the previous document.
+      const shift = (day, label, mark = '', name = 'TEST-03') =>
+        Object.freeze({ day, label, mark, name });
+      const assignments = Object.freeze([
+        shift('2026-06-01', 'PENDIENTE'),
+        shift('2026-05-31', 'CIP-HOSPIT NOCHE'),
+        shift('2026-06-01', 'PRUEBA'),
+        shift('2026-06-01', 'PRUEBA', 'P'),
+        shift('2026-06-01', 'PRUEBA', '', 'TEST-04')
+      ]);
+      const config = Object.freeze({
+        'NOCHE FESTIVA': Object.freeze(['22:00', '09:00']),
+        PRUEBA: Object.freeze(['08:30', '10:00'])
+      });
+      const all = buildEvents(assignments, 'test-03', config, '2026-06-01');
+      const june = eventsForPeriod(all, '2026-06');
+      check('configuración independiente y noche festiva', [all.length, all[0].endDay, all[0].hours,
+        eventsForDay(all, '2026-06-01').length, june.length], [3, '2026-06-01', 11, 2, 2]);
+      check('última marca y recuentos locales', [june[1].mark, [...june[1].marks]],
+        ['P', [['', 1], ['P', 1]]]);
+      check('métricas con horario pendiente', eventMetrics(june),
+        { count: 2, hours: 1.5, unknown: 1, days: 1, multiple: 1 });
+      check('solapamiento entre meses', [findOverlaps(all).length, findOverlaps(june).length], [1, 0]);
+      check('límites contiguos sin solapamiento',
+        findOverlaps([all[0], { ...june[1], start: '09:00' }]).length, 0);
+      check('avisos del documento y del filtro', eventWarnings(june, Object.freeze(['Aviso']), '')
+        .map(w => w.split(' ')[0]), ['Aviso', 'Horario', '2026-06-01']);
+      const chart = breakdownData(all, 'count');
+      check('porcentajes y desglose', [chart.total, chart.data[2].percent, chart.unknown,
+        chart.services.map(s => s.label)], [3, 33.3, 1, ['CIP-HOSPIT NOCHE', 'PENDIENTE', 'PRUEBA']]);
+      check('sin horas conocidas', breakdownData([june[0]], 'hours').data.every(d => d.percent === null), true);
+      check('preparación de exportación', prepareExport(june, 'TEST-03'),
+        { conflicts: 1, hasPending: true, filename: 'Turnos_TEST_03_2026-06-01.ics' });
+      const fixed = new Date('2026-01-01T12:00:00Z');
+      check('ICS reproducible y sin cambios en el formulario',
+        [ics(all, fixed) === ics(all, fixed), ics(all, fixed).includes('DTSTAMP:20260101T120000Z'),
+          events.map(e => e.day)], [true, true, ['2026-04-06', '2026-04-20']]);
     }
   } catch (error) {
     failures++;

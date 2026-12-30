@@ -244,53 +244,84 @@ function parse(xml, filename) {
   return { assignments, dates: [...dates].sort(), notes, excluded }
 }
 
-// Calcular las asignaciones del profesional antes de aplicar el filtro de periodo.
-function calculate() {
-  covered = parsed.dates;
-  const name = norm($('name').value), map = new Map(), holidaySet = new Set(holidays.split(/\s+/));
-  for (const a of parsed.assignments.filter(a => a.name === name)) {
-    let key = a.mark === 'R' ? 'REFUERZO R' : a.label;
-    const tomorrow = add(a.day, 1), weekend = [0, 6].includes(date(tomorrow).getUTCDay());
-    if (key === 'CIP-HOSPIT NOCHE' && (weekend || holidaySet.has(tomorrow))) key = 'NOCHE FESTIVA';
-    const h = rules[key],
-      type = a.mark === 'R'
-        ? 'Refuerzo'
-        : a.label.includes('NOCHE')
-          ? 'Noche'
-          : a.label.includes('TARDE') ? 'Tarde' : a.label.includes('MANANA') || a.label === 'PLANTA NEO' ? 'Mañana' : 'Sin clasificar';
-    let start = h?.[0], end = h?.[1], endDay = start && end <= start ? tomorrow : a.day;
+// Cálculos independientes de la interfaz. Cada grupo conserva el UID de v1.3.
+function groupAssignments(assignments, professional) {
+  const name = norm(professional);
+  const groups = new Map();
+  for (const a of assignments) {
+    if (a.name !== name) continue;
     const id = [name, a.day, a.label, a.mark === 'R' ? 'R' : ''].join('|');
-    // Conservar la última asignación de cada UID y contar las marcas normalizadas.
-    const marks = map.get(id)?.marks ?? new Map();
+    const marks = groups.get(id)?.marks ?? new Map();
     marks.set(a.mark, (marks.get(a.mark) ?? 0) + 1);
-    map.set(
-      id,
-      {
-        ...a,
-        id,
-        marks,
-        type,
-        start,
-        end,
-        endDay,
-        hours: h ? (+new Date(endDay + 'T' + end + 'Z') - +new Date(a.day + 'T' + start + 'Z')) / 3600000 : null
-      }
-    )
+    // La última variante es provisional hasta que se pueda revisar el conflicto.
+    groups.set(id, { ...a, id, marks });
   }
-  events = [...map.values()].sort((a, b) => (a.day + (a.start || '')).localeCompare(b.day + (b.start || '')));
-  const old = $('period').value;
-  $('period').replaceChildren(
-    new Option('Todo el documento', 'all'),
-    ...[...new Set(covered.map(d => d.slice(0, 7)))].map(m => new Option(m, m))
-  );
-  if ([...$('period').options].some(o => o.value === old)) $('period').value = old;
-  month = covered[0].slice(0, 7);
-  $('result').hidden = false;
-  render()
+  return [...groups.values()];
 }
 
-// Resumen, listado y avisos del periodo seleccionado.
-const fmt = n => n.toLocaleString('es-ES');
+function scheduleEvent(a, rules, holidaySet) {
+  let key = a.mark === 'R' ? 'REFUERZO R' : a.label;
+  const tomorrow = add(a.day, 1);
+  const weekend = [0, 6].includes(date(tomorrow).getUTCDay());
+  if (key === 'CIP-HOSPIT NOCHE' && (weekend || holidaySet.has(tomorrow))) key = 'NOCHE FESTIVA';
+  const h = rules[key];
+  const type = a.mark === 'R' ? 'Refuerzo'
+    : a.label.includes('NOCHE') ? 'Noche'
+    : a.label.includes('TARDE') ? 'Tarde'
+    : a.label.includes('MANANA') || a.label === 'PLANTA NEO' ? 'Mañana'
+    : 'Sin clasificar';
+  const start = h?.[0], end = h?.[1], endDay = start && end <= start ? tomorrow : a.day;
+  // Duración nominal de reloj, independiente de los cambios de hora en Madrid.
+  const hours = h ? (+new Date(endDay + 'T' + end + 'Z') - +new Date(a.day + 'T' + start + 'Z')) / 3600000 : null;
+  return { ...a, type, start, end, endDay, hours };
+}
+
+function buildEvents(assignments, professional, rules, holidays) {
+  const holidaySet = new Set(holidays.split(/\s+/));
+  return groupAssignments(assignments, professional)
+    .map(a => scheduleEvent(a, rules, holidaySet))
+    .sort((a, b) => (a.day + (a.start || '')).localeCompare(b.day + (b.start || '')));
+}
+
+// Tanto el filtro como las métricas se basan en la fecha de inicio del turno.
+function eventsForPeriod(items, period) {
+  return items.filter(e => period === 'all' || e.day.startsWith(period));
+}
+
+function eventsForDay(items, day) {
+  return items.filter(e => e.day === day);
+}
+
+function totals(items) {
+  return {
+    count: items.length,
+    hours: items.reduce((sum, e) => sum + (e.hours ?? 0), 0),
+    unknown: items.filter(e => e.hours == null).length
+  };
+}
+
+function eventMetrics(items) {
+  const starts = new Map();
+  for (const e of items) starts.set(e.day, (starts.get(e.day) ?? 0) + 1);
+  return {
+    ...totals(items),
+    days: starts.size,
+    multiple: [...starts.values()].filter(count => count > 1).length
+  };
+}
+
+function breakdownData(items, mode) {
+  const types = ['Mañana', 'Tarde', 'Noche', 'Refuerzo', 'Sin clasificar'];
+  const data = types.map(type => ({ type, ...totals(items.filter(e => e.type === type)) }));
+  const total = data.reduce((sum, d) => sum + d[mode], 0);
+  const services = [...new Set(items.map(e => e.label))].map(label => ({
+    label, ...totals(items.filter(e => e.label === label))
+  }));
+  return {
+    data: data.map(d => ({ ...d, percent: total ? Math.round(d[mode] / total * 1000) / 10 : null })),
+    total, services, unknown: data.reduce((sum, d) => sum + d.unknown, 0)
+  };
+}
 
 function repetitionWarning(event) {
   const { day, label, mark, marks } = event;
@@ -306,15 +337,58 @@ function repetitionWarning(event) {
       + ' aparece ' + count + ' veces. Se contabiliza una sola vez.';
 }
 
+function findOverlaps(items) {
+  const pairs = [];
+  for (let i = 0; i < items.length; i++) {
+    for (let j = i + 1; j < items.length; j++) {
+      const a = items[i], b = items[j];
+      if (a.start && b.start && a.day + a.start < b.endDay + b.end && b.day + b.start < a.endDay + a.end)
+        pairs.push([a, b]);
+    }
+  }
+  return pairs;
+}
+
+function eventWarnings(items, notes, holidays) {
+  const warn = [...notes];
+  for (const e of items) {
+    const repetition = repetitionWarning(e);
+    if (repetition) warn.push(repetition);
+    if (!e.start) warn.push('Horario pendiente: ' + e.day + ' ' + e.label);
+    if (e.type === 'Noche' && (e.endDay > '2027-01-10' || !holidays.includes(e.endDay.slice(0, 4))))
+      warn.push('Revisa festivos del año ' + e.endDay.slice(0, 4))
+  }
+  for (const [a, b] of findOverlaps(items))
+    warn.push('Solapamiento: ' + a.day + ' ' + a.label + ' / ' + b.label);
+  return [...new Set(warn)];
+}
+
+// Adaptación al formulario actual. La cobertura incluye días sin asignaciones.
+function calculate() {
+  covered = parsed.dates;
+  events = buildEvents(parsed.assignments, $('name').value, rules, holidays);
+  const old = $('period').value;
+  $('period').replaceChildren(
+    new Option('Todo el documento', 'all'),
+    ...[...new Set(covered.map(d => d.slice(0, 7)))].map(m => new Option(m, m))
+  );
+  if ([...$('period').options].some(o => o.value === old)) $('period').value = old;
+  month = covered[0].slice(0, 7);
+  $('result').hidden = false;
+  render()
+}
+
+// Resumen, listado y avisos del periodo seleccionado.
+const fmt = n => n.toLocaleString('es-ES');
+
 function render() {
-  const p = $('period').value;
-  shown = events.filter(e => p === 'all' || e.day.startsWith(p));
-  const days = new Set(shown.map(e => e.day)), sum = shown.reduce((s, e) => s + (e.hours || 0), 0);
+  shown = eventsForPeriod(events, $('period').value);
+  const metrics = eventMetrics(shown);
   $('stats').replaceChildren(...[
-    [shown.length, 'Turnos'],
-    [fmt(sum) + ' h', 'Horas conocidas'],
-    [days.size, 'Días con inicio de turno'],
-    [[...days].filter(d => shown.filter(e => e.day === d).length > 1).length, 'Días con varios turnos']
+    [metrics.count, 'Turnos'],
+    [fmt(metrics.hours) + ' h', 'Horas conocidas'],
+    [metrics.days, 'Días con inicio de turno'],
+    [metrics.multiple, 'Días con varios turnos']
   ].map(([n, l]) => {
     const e = el('div', undefined, 'metric');
     e.append(el('strong', n), el('span', l));
@@ -325,41 +399,17 @@ function render() {
     e.day + ' · ' + e.label + (e.mark ? ' (' + e.mark + ')' : ''),
     e.start ? e.start + '–' + e.end + (e.endDay !== e.day ? ' (+1)' : '') : 'Sin horario'
   )));
-  let warn = [...parsed.notes];
-  for (const e of shown) {
-    const repetition = repetitionWarning(e);
-    if (repetition) warn.push(repetition);
-    if (!e.start) warn.push('Horario pendiente: ' + e.day + ' ' + e.label);
-    if (e.type === 'Noche' && (e.endDay > '2027-01-10' || !holidays.includes(e.endDay.slice(0, 4))))
-      warn.push('Revisa festivos del año ' + e.endDay.slice(0, 4))
-  }
-  for (let i = 0; i < shown.length; i++)
-    for (let j = i + 1; j < shown.length; j++) {
-      const a = shown[i], b = shown[j];
-      if (a.start && b.start && a.day + a.start < b.endDay + b.end && b.day + b.start < a.endDay + a.end)
-        warn.push('Solapamiento: ' + a.day + ' ' + a.label + ' / ' + b.label)
-    }
-  $('warnings').replaceChildren(...[...new Set(warn)].map(w => el('p', w, 'warning')));
+  const warnings = eventWarnings(shown, parsed.notes, holidays);
+  $('warnings').replaceChildren(...warnings.map(w => el('p', w, 'warning')));
   $('export').disabled = !shown.length;
   calendar()
 }
 
 function renderBreakdown() {
-  const types = ['Mañana', 'Tarde', 'Noche', 'Refuerzo', 'Sin clasificar'],
-    colors = ['#007ca8', '#bd751c', '#7955b5', '#16836c', '#687680'];
-  const data = types.map((type, i) => {
-    const a = shown.filter(e => e.type === type);
-    return {
-      type,
-      color: colors[i],
-      count: a.length,
-      hours: a.reduce((s, e) => s + (e.hours ?? 0), 0),
-      unknown: a.filter(e => e.hours == null).length
-    }
-  });
-  const mode = $('chartMode').value,
-    total = data.reduce((s, d) => s + d[mode], 0),
-    ns = 'http://www.w3.org/2000/svg',
+  const colors = ['#007ca8', '#bd751c', '#7955b5', '#16836c', '#687680'];
+  const mode = $('chartMode').value;
+  const { data, total, services, unknown } = breakdownData(shown, mode);
+  const ns = 'http://www.w3.org/2000/svg',
     svg = document.createElementNS(ns, 'svg');
   svg.setAttribute('viewBox', '0 0 160 160');
   svg.setAttribute('role', 'img');
@@ -375,7 +425,7 @@ function renderBreakdown() {
   const circumference = 2 * Math.PI * 59;
   node('circle', { cx: 80, cy: 80, r: 59, fill: 'none', stroke: '#e6eef3', 'stroke-width': 19 });
   let offset = 0;
-  for (const d of data) {
+  for (const [i, d] of data.entries()) {
     if (!total || !d[mode]) continue;
     const length = circumference * d[mode] / total;
     node('circle', {
@@ -383,7 +433,7 @@ function renderBreakdown() {
       cy: 80,
       r: 59,
       fill: 'none',
-      stroke: d.color,
+      stroke: colors[i],
       'stroke-width': 19,
       'stroke-dasharray': `${length} ${circumference}`,
       'stroke-dashoffset': -offset,
@@ -394,25 +444,23 @@ function renderBreakdown() {
   node('text', { x: 80, y: 78, 'text-anchor': 'middle', class: 'chart-total' }, fmt(total) + (mode === 'hours' ? ' h' : ''));
   node('text', { x: 80, y: 95, 'text-anchor': 'middle', class: 'chart-caption' }, mode === 'hours' ? 'Horas conocidas' : 'Turnos');
   const legend = el('div', undefined, 'chart-legend');
-  for (const d of data) {
+  for (const [i, d] of data.entries()) {
     const row = el('div', undefined, 'chart-row'), dot = el('span', undefined, 'chart-dot');
-    dot.style.backgroundColor = d.color;
+    dot.style.backgroundColor = colors[i];
     const info = el('div');
     info.append(
       el('strong', d.type),
       el('small', `${d.count} turnos · ${fmt(d.hours)} h${d.unknown ? ' · ' + d.unknown + ' sin horario' : ''}`)
     );
-    row.append(dot, info, el('strong', total ? fmt(Math.round(d[mode] / total * 1000) / 10) + ' %' : '—'));
+    row.append(dot, info, el('strong', d.percent !== null ? fmt(d.percent) + ' %' : '—'));
     legend.append(row)
   }
   $('bars').replaceChildren(svg, legend);
-  const unknown = data.reduce((s, d) => s + d.unknown, 0);
   if (unknown)
     $('bars').append(el('p', `${unknown} turnos sin horario: no incluidos en las horas.`, 'chart-note'));
-  $('services').replaceChildren(...[...new Set(shown.map(e => e.label))].map(l => {
-    const a = shown.filter(e => e.label === l), u = a.filter(e => e.hours == null).length;
-    return line(l, `${a.length} turnos · ${fmt(a.reduce((s, e) => s + (e.hours ?? 0), 0))} h${u ? ' · ' + u + ' sin horario' : ''}`)
-  }));
+  $('services').replaceChildren(...services.map(({ label, count, hours, unknown }) =>
+    line(label, `${count} turnos · ${fmt(hours)} h${unknown ? ' · ' + unknown + ' sin horario' : ''}`)
+  ));
 }
 $('chartMode').onchange = renderBreakdown;
 
@@ -429,7 +477,7 @@ function calendar() {
     $('calendar').append(el('span'));
   for (let i = 1; i <= n; i++) {
     const d = month + '-' + String(i).padStart(2, '0'),
-      a = shown.filter(e => e.day === d),
+      a = eventsForDay(shown, d),
       b = el('button', i, (!covered.includes(d) ? 'outside' : a.length ? 'busy' : '') + (selected === d ? ' selected' : ''));
     for (const e of a)
       b.append(el('small', e.mark === 'R' ? 'Refuerzo' : e.label));
@@ -439,7 +487,7 @@ function calendar() {
     };
     $('calendar').append(b)
   }
-  const a = shown.filter(e => e.day === selected);
+  const a = eventsForDay(shown, selected);
   $('daydetail').textContent = selected
     ? selected + ': ' + (a.length
       ? a.map(e => e.label + ' ' + (e.start || '?') + '–' + (e.end || '?')).join(' · ')
@@ -543,8 +591,8 @@ function fold(s) {
   return out + part
 }
 
-function ics(es) {
-  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z/, 'Z'),
+function ics(es, now = new Date()) {
+  const stamp = now.toISOString().replace(/[-:]/g, '').replace(/\.\d+Z/, 'Z'),
     a = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Mis turnos//ES', 'CALSCALE:GREGORIAN'];
   for (const e of es) {
     a.push(
@@ -568,17 +616,28 @@ function ics(es) {
   return a.concat('END:VCALENDAR').map(fold).join('\r\n') + '\r\n'
 }
 
+function prepareExport(items, professional) {
+  return {
+    conflicts: items.filter(e => e.marks.size > 1).length,
+    hasPending: items.some(e => !e.start),
+    filename: items.length
+      ? 'Turnos_' + professional.replace(/[^\p{L}\p{N}]+/gu, '_') + '_' + items[0].day + '.ics'
+      : null
+  };
+}
+
 $('export').onclick = () => {
-  const conflicts = shown.filter(e => e.marks.size > 1).length;
+  const { conflicts, hasPending, filename } = prepareExport(shown, $('name').value);
+  if (!filename) return;
   if (conflicts && !confirm('Turnos con marcas distintas: ' + conflicts
     + '. Solo se exportará la última asignación de cada turno afectado. ¿Continuar?'))
     return;
-  if (shown.some(e => !e.start) && !confirm('Hay turnos sin horario. Se exportarán como eventos de día completo. ¿Continuar?'))
+  if (hasPending && !confirm('Hay turnos sin horario. Se exportarán como eventos de día completo. ¿Continuar?'))
     return;
   const url = URL.createObjectURL(new Blob([ics(shown)], { type: 'text/calendar;charset=utf-8' })),
     a = el('a');
   a.href = url;
-  a.download = 'Turnos_' + $('name').value.replace(/[^\p{L}\p{N}]+/gu, '_') + '_' + shown[0].day + '.ics';
+  a.download = filename;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 60000)
 };
