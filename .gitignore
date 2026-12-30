@@ -1,0 +1,17 @@
+# Documentos y calendarios personales
+*.doc
+*.docx
+*.ics
+*.pdf
+*.xlsx
+
+# Archivos comprimidos
+*.zip
+
+# Archivos del sistema
+.DS_Store
+Thumbs.db
+
+# Datos de pruebas reales
+datos/
+privado/
