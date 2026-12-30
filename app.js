@@ -29,21 +29,40 @@ const initialHolidays = '2026-01-01 2026-01-06 2026-04-02 2026-04-03 2026-05-01 
   '\n'
 );
 
-let rules = structuredClone(defaults),
-  holidays = initialHolidays,
-  parsed = null,
-  events = [],
-  covered = [],
-  shown = [],
-  month = '',
-  selected = '';
-try {
-  const c = JSON.parse(localStorage.getItem('turnos-config') || 'null');
-  if (c) {
-    rules = { ...rules, ...c.rules };
-    holidays = c.holidays
-  }
-} catch { };
+// La preferencia histórica recuerda la última selección, sin confirmar un perfil habitual.
+function readPreferences() {
+  const settings = { rules: structuredClone(defaults), holidays: initialHolidays };
+  let preferred = '';
+  try {
+    const saved = JSON.parse(localStorage.getItem('turnos-config') || 'null');
+    if (saved) {
+      settings.rules = { ...settings.rules, ...saved.rules };
+      settings.holidays = saved.holidays;
+    }
+  } catch { }
+  try {
+    preferred = localStorage.getItem('turnos-name') || '';
+  } catch { }
+  return { settings, preferred };
+}
+
+function initialState() {
+  const { settings, preferred } = readPreferences();
+  return {
+    document: { parsed: null },
+    profile: { preferred, selected: '' },
+    schedule: { events: [] },
+    filters: { period: 'all', chartMode: 'hours' },
+    agenda: { visibleMonth: '', selectedDay: '' },
+    settings
+  };
+}
+
+const state = initialState();
+
+function visibleEvents() {
+  return eventsForPeriod(state.schedule.events, state.filters.period);
+}
 
 function el(tag, txt, cls) {
   const e = document.createElement(tag);
@@ -62,7 +81,7 @@ function status(s) {
   $('status').textContent = s
 }
 
-for (const [k, v] of Object.entries(rules)) {
+for (const [k, v] of Object.entries(state.settings.rules)) {
   const l = el('label');
   l.append(el('span', k));
   for (let i = 0; i < 2; i++) {
@@ -75,21 +94,21 @@ for (const [k, v] of Object.entries(rules)) {
   }
   $('rules').append(l)
 }
-$('holidays').value = holidays;
+$('holidays').value = state.settings.holidays;
 
 $('save').onclick = () => {
   for (const x of $('rules').querySelectorAll('input')) {
     if (!x.value) return alert('Completa todos los horarios.');
-    rules[x.dataset.key][+x.dataset.index] = x.value
+    state.settings.rules[x.dataset.key][+x.dataset.index] = x.value
   }
-  holidays = $('holidays').value;
+  state.settings.holidays = $('holidays').value;
   try {
-    localStorage.setItem('turnos-config', JSON.stringify({ rules, holidays }));
+    localStorage.setItem('turnos-config', JSON.stringify(state.settings));
     status('Configuración guardada en este dispositivo.')
   } catch {
     status('Configuración aplicada, pero no se pudo guardar.')
   }
-  if (parsed && $('name').value) calculate()
+  if (state.document.parsed && state.profile.selected) calculate()
 };
 
 // Del contenedor DOCX solo se extrae word/document.xml.
@@ -365,15 +384,17 @@ function eventWarnings(items, notes, holidays) {
 
 // Adaptación al formulario actual. La cobertura incluye días sin asignaciones.
 function calculate() {
-  covered = parsed.dates;
-  events = buildEvents(parsed.assignments, $('name').value, rules, holidays);
-  const old = $('period').value;
+  const { assignments, dates } = state.document.parsed;
+  const { rules, holidays } = state.settings;
+  state.schedule.events = buildEvents(assignments, state.profile.selected, rules, holidays);
+  const periods = [...new Set(dates.map(d => d.slice(0, 7)))];
+  if (!periods.includes(state.filters.period)) state.filters.period = 'all';
   $('period').replaceChildren(
     new Option('Todo el documento', 'all'),
-    ...[...new Set(covered.map(d => d.slice(0, 7)))].map(m => new Option(m, m))
+    ...periods.map(m => new Option(m, m))
   );
-  if ([...$('period').options].some(o => o.value === old)) $('period').value = old;
-  month = covered[0].slice(0, 7);
+  $('period').value = state.filters.period;
+  state.agenda.visibleMonth = state.filters.period === 'all' ? periods[0] : state.filters.period;
   $('result').hidden = false;
   render()
 }
@@ -382,7 +403,7 @@ function calculate() {
 const fmt = n => n.toLocaleString('es-ES');
 
 function render() {
-  shown = eventsForPeriod(events, $('period').value);
+  const shown = visibleEvents();
   const metrics = eventMetrics(shown);
   $('stats').replaceChildren(...[
     [metrics.count, 'Turnos'],
@@ -394,20 +415,20 @@ function render() {
     e.append(el('strong', n), el('span', l));
     return e
   }));
-  renderBreakdown();
+  renderBreakdown(shown);
   $('list').replaceChildren(...shown.map(e => line(
     e.day + ' · ' + e.label + (e.mark ? ' (' + e.mark + ')' : ''),
     e.start ? e.start + '–' + e.end + (e.endDay !== e.day ? ' (+1)' : '') : 'Sin horario'
   )));
-  const warnings = eventWarnings(shown, parsed.notes, holidays);
+  const warnings = eventWarnings(shown, state.document.parsed.notes, state.settings.holidays);
   $('warnings').replaceChildren(...warnings.map(w => el('p', w, 'warning')));
   $('export').disabled = !shown.length;
-  calendar()
+  calendar(shown);
 }
 
-function renderBreakdown() {
+function renderBreakdown(shown) {
   const colors = ['#007ca8', '#bd751c', '#7955b5', '#16836c', '#687680'];
-  const mode = $('chartMode').value;
+  const mode = state.filters.chartMode;
   const { data, total, services, unknown } = breakdownData(shown, mode);
   const ns = 'http://www.w3.org/2000/svg',
     svg = document.createElementNS(ns, 'svg');
@@ -462,12 +483,15 @@ function renderBreakdown() {
     line(label, `${count} turnos · ${fmt(hours)} h${unknown ? ' · ' + unknown + ' sin horario' : ''}`)
   ));
 }
-$('chartMode').onchange = renderBreakdown;
+$('chartMode').onchange = () => {
+  state.filters.chartMode = $('chartMode').value;
+  renderBreakdown(visibleEvents());
+};
 
 // La cobertura procede del documento completo, incluso en días sin asignaciones.
-function calendar() {
-  const p = $('period').value;
-  if (p !== 'all') month = p;
+function calendar(shown = visibleEvents()) {
+  const { visibleMonth: month, selectedDay: selected } = state.agenda;
+  const covered = state.document.parsed.dates;
   const first = date(month + '-01'),
     n = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate(),
     offset = (first.getUTCDay() + 6) % 7;
@@ -482,7 +506,7 @@ function calendar() {
     for (const e of a)
       b.append(el('small', e.mark === 'R' ? 'Refuerzo' : e.label));
     b.onclick = () => {
-      selected = d;
+      state.agenda.selectedDay = d;
       calendar()
     };
     $('calendar').append(b)
@@ -493,44 +517,45 @@ function calendar() {
       ? a.map(e => e.label + ' ' + (e.start || '?') + '–' + (e.end || '?')).join(' · ')
       : covered.includes(selected) ? 'Sin turno asignado' : 'No cubierto por la hoja')
     : '';
-  $('prev').disabled = $('next').disabled = p !== 'all'
+  $('prev').disabled = $('next').disabled = state.filters.period !== 'all'
 }
 
 function move(n) {
-  const d = date(month + '-01');
+  const d = date(state.agenda.visibleMonth + '-01');
   d.setUTCMonth(d.getUTCMonth() + n);
-  month = iso(d).slice(0, 7);
-  selected = '';
-  calendar()
+  state.agenda.visibleMonth = iso(d).slice(0, 7);
+  state.agenda.selectedDay = '';
+  calendar();
 }
 
 $('prev').onclick = () => move(-1);
 $('next').onclick = () => move(1);
 $('period').onchange = () => {
-  selected = '';
-  render()
+  state.filters.period = $('period').value;
+  if (state.filters.period !== 'all') state.agenda.visibleMonth = state.filters.period;
+  state.agenda.selectedDay = '';
+  render();
 };
 
-// Selección de profesional e importación local.
-let preferred = '';
-try {
-  preferred = localStorage.getItem('turnos-name') || ''
-} catch { };
+// Solo una selección explícita modifica la preferencia guardada.
 $('name').onchange = () => {
-  preferred = $('name').value;
+  state.profile.selected = $('name').value;
+  state.profile.preferred = state.profile.selected;
   try {
-    localStorage.setItem('turnos-name', preferred)
-  } catch { };
-  if (parsed) {
-    if (preferred)
-      calculate();
-    else
-      $('result').hidden = true
+    localStorage.setItem('turnos-name', state.profile.preferred);
+  } catch { }
+  if (state.document.parsed && state.profile.selected) {
+    calculate();
+  } else {
+    state.schedule.events = [];
+    $('result').hidden = true;
   }
 };
 
 $('file').onchange = async () => {
-  parsed = null;
+  state.document.parsed = null;
+  state.profile.selected = '';
+  state.schedule.events = [];
   $('result').hidden = true;
   $('name').disabled = true;
   $('export').disabled = true;
@@ -539,18 +564,21 @@ $('file').onchange = async () => {
     if (!f) return;
     if (f.size > 15000000) throw Error('Archivo demasiado grande');
     status('Leyendo documento…');
-    parsed = parse(await unzipDoc(await f.arrayBuffer()), f.name);
+    const parsed = parse(await unzipDoc(await f.arrayBuffer()), f.name);
+    state.document.parsed = parsed;
     const names = [...new Set(parsed.assignments.map(a => a.name))].sort();
     $('name').replaceChildren(new Option('Selecciona un profesional', ''), ...names.map(n => new Option(n, n)));
     $('name').disabled = false;
-    if (names.includes(preferred)) $('name').value = preferred;
+    const { preferred } = state.profile;
+    state.profile.selected = names.includes(preferred) ? preferred : '';
+    $('name').value = state.profile.selected;
     status(
       'Periodo detectado: ' + parsed.dates[0] + ' a ' + parsed.dates.at(-1)
       + ' · ' + parsed.dates.length + ' días cubiertos. '
       + (parsed.excluded ? 'Semanas excluidas por fechas sin confirmar: ' + parsed.excluded + '. ' : '')
-      + ($('name').value ? '' : 'Selecciona un profesional para ver sus turnos.')
+      + (state.profile.selected ? '' : 'Selecciona un profesional para ver sus turnos.')
     );
-    if ($('name').value) calculate()
+    if (state.profile.selected) calculate()
   } catch (e) {
     status(e.message)
   }
@@ -627,7 +655,8 @@ function prepareExport(items, professional) {
 }
 
 $('export').onclick = () => {
-  const { conflicts, hasPending, filename } = prepareExport(shown, $('name').value);
+  const shown = visibleEvents();
+  const { conflicts, hasPending, filename } = prepareExport(shown, state.profile.selected);
   if (!filename) return;
   if (conflicts && !confirm('Turnos con marcas distintas: ' + conflicts
     + '. Solo se exportará la última asignación de cada turno afectado. ¿Continuar?'))

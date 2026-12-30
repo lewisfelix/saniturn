@@ -1,5 +1,12 @@
 'use strict';
 (async () => {
+  // Read the same results from the v1.3 globals or the shared state.
+  const current = {
+    get parsed() { return baseline ? parsed : state.document.parsed; },
+    get events() { return baseline ? events : state.schedule.events; },
+    get covered() { return baseline ? covered : state.document.parsed.dates; },
+    get shown() { return baseline ? shown : visibleEvents(); }
+  };
   const report = [];
   let failures = 0;
   let passed = 0;
@@ -17,19 +24,22 @@
     $(id).value = value;
     $(id).onchange();
   }
-  async function load(key, reject = false) {
+  async function importSample(key) {
     const bytes = Uint8Array.from(atob(samples[key]), c => c.charCodeAt(0));
     const transfer = new DataTransfer();
     transfer.items.add(new File([bytes], key + '.docx'));
     $('file').files = transfer.files;
     await $('file').onchange();
+  }
+  async function load(key, reject = false) {
+    await importSample(key);
     if (reject) {
       check(key + ' sin fechas exportables',
-        [parsed === null, $('export').disabled, $('status').textContent.includes('confirmar')],
+        [current.parsed === null, $('export').disabled, $('status').textContent.includes('confirmar')],
         [true, true, true]);
       return;
     }
-    if (!parsed) throw Error(key + ' ' + $('status').textContent);
+    if (!current.parsed) throw Error(key + ' ' + $('status').textContent);
     select('name', 'TEST-01');
     select('period', 'all');
   }
@@ -55,16 +65,16 @@
     $('holidays').value = '2026-12-31';
     $('save').click();
     await load('cruce');
-    check('cobertura parcial', [covered.length, covered[0], covered.at(-1)],
+    check('cobertura parcial', [current.covered.length, current.covered[0], current.covered.at(-1)],
       [14, '2026-12-28', '2027-01-10']);
     check('métricas', metrics(), ['8', '64,5 h', '7', '1']);
-    check('horarios y marcas', events.map(e => [e.mark, e.start, e.end, e.hours]), [
+    check('horarios y marcas', current.events.map(e => [e.mark, e.start, e.end, e.hours]), [
       ['', '08:30', '15:00', 6.5], ['', '08:30', '15:00', 6.5],
       ['P', '15:00', '22:00', 7], ['', '22:00', '09:00', 11],
       ['', undefined, undefined, null], ['', '22:00', '09:00', 11],
       ['R', '09:00', '21:00', 12], ['', '22:00', '08:30', 10.5]
     ]);
-    check('noches por fecha de fin', events.filter(e => e.type === 'Noche').map(e => e.endDay),
+    check('noches por fecha de fin', current.events.filter(e => e.type === 'Noche').map(e => e.endDay),
       ['2026-12-31', '2027-01-02', '2027-01-04']);
     const warnings = $('warnings').textContent;
     check('solapamiento y pendiente', [warnings.includes('Solapamiento: 2026-12-28'),
@@ -74,7 +84,7 @@
     check('donut turnos y porcentaje', [$('bars').querySelector('.chart-total').textContent,
       $('bars').textContent.includes('37,5 %')], ['8', true]);
     check('desglose servicio', $('services').textContent.includes('CIP-HOSPIT NOCHE3 turnos · 32,5 h'), true);
-    const raw = ics(shown), calendarText = unfold(raw);
+    const raw = ics(current.shown), calendarText = unfold(raw);
     check('ICS eventos y líneas', [calendarText.match(/BEGIN:VEVENT/g).length,
       raw.split('\r\n').every(l => new TextEncoder().encode(l).length <= 75),
       raw.endsWith('END:VCALENDAR\r\n')], [8, true, true]);
@@ -83,43 +93,43 @@
     check('UID refuerzo', calendarText.includes(uid), true);
     select('period', '2026-12');
     check('diciembre', metrics(), ['5', '31 h', '4', '1']);
-    check('ICS diciembre', ics(shown).match(/BEGIN:VEVENT/g).length, 5);
+    check('ICS diciembre', ics(current.shown).match(/BEGIN:VEVENT/g).length, 5);
     select('period', '2027-01');
     check('enero', metrics(), ['3', '33,5 h', '3', '0']);
-    check('UID estable y UTC enero', [unfold(ics(shown)).includes(uid),
-      ics(shown).includes('DTSTART:20270103T210000Z\r\nDTEND:20270104T073000Z')], [true, true]);
+    check('UID estable y UTC enero', [unfold(ics(current.shown)).includes(uid),
+      ics(current.shown).includes('DTSTART:20270103T210000Z\r\nDTEND:20270104T073000Z')], [true, true]);
     for (const [day, expected] of [[4, 'Sin turno asignado'], [11, 'No cubierto por la hoja']]) {
       $('calendar').querySelectorAll('button')[day - 1].click();
       check('día ' + day, $('daydetail').textContent.split(': ')[1], expected);
     }
     select('name', 'TEST-02');
-    check('cambio de profesional y filtro', [events.length, shown.length, shown[0].day,
-      events.every(e => e.name === 'TEST-02')], [2, 1, '2027-01-04', true]);
+    check('cambio de profesional y filtro', [current.events.length, current.shown.length, current.shown[0].day,
+      current.events.every(e => e.name === 'TEST-02')], [2, 1, '2027-01-04', true]);
     await load('combinadas');
-    check('mes completo', [covered.length, covered[0], covered.at(-1)], [28, '2027-02-01', '2027-02-28']);
-    check('vertical', events.map(e => e.label), ['PLANTA NEO', 'PLANTA NEO']);
+    check('mes completo', [current.covered.length, current.covered[0], current.covered.at(-1)], [28, '2027-02-01', '2027-02-28']);
+    check('vertical', current.events.map(e => e.label), ['PLANTA NEO', 'PLANTA NEO']);
     select('name', 'TEST-02');
-    check('horizontal', events.map(e => e.day), ['2027-02-01', '2027-02-02']);
+    check('horizontal', current.events.map(e => e.day), ['2027-02-01', '2027-02-02']);
     for (const [key, start, end] of [['verano', '20260328T210000Z', '20260329T070000Z'],
                                       ['invierno', '20261024T200000Z', '20261025T080000Z']]) {
       await load(key);
-      check(key + ' nominal y UTC', [events[0].hours,
-        ics(events).includes('DTSTART:' + start + '\r\nDTEND:' + end)], [11, true]);
+      check(key + ' nominal y UTC', [current.events[0].hours,
+        ics(current.events).includes('DTSTART:' + start + '\r\nDTEND:' + end)], [11, true]);
     }
     await load('ambiguo');
-    if (baseline) check('marzo sin mes en cabecera', events[0].day, '2026-02-28', 'INC-001');
-    else check('marzo sin mes en cabecera', [events[0].day, covered[0], covered.at(-1),
-      ics(events).includes('DTSTART:20260328T210000Z')], ['2026-03-28', '2026-03-23', '2026-03-29', true]);
+    if (baseline) check('marzo sin mes en cabecera', current.events[0].day, '2026-02-28', 'INC-001');
+    else check('marzo sin mes en cabecera', [current.events[0].day, current.covered[0], current.covered.at(-1),
+      ics(current.events).includes('DTSTART:20260328T210000Z')], ['2026-03-28', '2026-03-23', '2026-03-29', true]);
     await load('servicios');
-    check('servicios y variante pendiente', events.map(e => e.start ? e.start + '-' + e.end : null),
+    check('servicios y variante pendiente', current.events.map(e => e.start ? e.start + '-' + e.end : null),
       ['08:30-15:00', '15:00-22:00', '15:00-21:00', '08:00-15:00', '15:00-21:00', '16:00-23:00', null]);
     await load('duplicado');
-    if (baseline) check('colisión sin aviso', [parsed.assignments.length, events.length,
-      events[0].mark, $('warnings').textContent], [2, 1, 'P', ''], 'INC-002');
+    if (baseline) check('colisión sin aviso', [current.parsed.assignments.length, current.events.length,
+      current.events[0].mark, $('warnings').textContent], [2, 1, 'P', ''], 'INC-002');
     if (!baseline) {
       const notices = () => $('warnings').textContent;
-      const uids = () => unfold(ics(shown)).match(/^UID:.*$/gm) || [];
-      check('colisión conserva última marca y UID', [events.length, events[0].mark,
+      const uids = () => unfold(ics(current.shown)).match(/^UID:.*$/gm) || [];
+      check('colisión conserva última marca y UID', [current.events.length, current.events[0].mark,
         notices().includes('marcas distintas'), notices().includes('sin marca'), notices().includes('(P)'), uids()],
         [1, 'P', true, true, true, ['UID:TEST-01%7C2027-02-01%7CHOSPITAL%20TARDE%7C@mis-turnos.local']]);
       check('cancelar por colisión', exportAttempt(false), [1, true, 0]);
@@ -131,7 +141,7 @@
       check('repeticiones sin colisión', exportAttempt(false), [0, false, 1]);
       await load('variantes');
       select('period', '2026-04');
-      check('orden inverso y filtro abril', [shown[0].mark, notices().includes('marcas distintas'),
+      check('orden inverso y filtro abril', [current.shown[0].mark, notices().includes('marcas distintas'),
         notices().includes('2026-05-01'), uids().length], ['', true, false, 1]);
       select('name', 'TEST-02');
       check('aislamiento del profesional', [notices(), exportAttempt(false)], ['', [0, false, 1]]);
@@ -156,14 +166,14 @@
         ['salto', 14, '2026-04-06', '2026-04-26', '2026-04-06']
       ]) {
         await load(key);
-        check(key, [covered.length, covered[0], covered.at(-1), events[0].day],
+        check(key, [current.covered.length, current.covered[0], current.covered.at(-1), current.events[0].day],
           [count, first, last, day]);
       }
       check('salto con aviso', $('warnings').textContent.includes('Salto de fechas'), true);
       for (const key of ['contradiccion', 'incierto', 'desorden']) {
         await load(key);
-        check(key + ' excluido de cobertura, resumen e ICS', [covered.length, metrics()[0],
-          (ics(shown).match(/BEGIN:VEVENT/g) || []).length, $('warnings').textContent.includes('confirmar')],
+        check(key + ' excluido de cobertura, resumen e ICS', [current.covered.length, metrics()[0],
+          (ics(current.shown).match(/BEGIN:VEVENT/g) || []).length, $('warnings').textContent.includes('confirmar')],
           [7, '1', 1, true]);
       }
       await load('invalido', true);
@@ -172,7 +182,7 @@
       await load('otroano', true);
       await load('recuperar');
       check('semanas válidas antes y después de la excluida',
-        [events.map(e => e.day), covered.length, $('status').textContent.includes('sin confirmar: 1')],
+        [current.events.map(e => e.day), current.covered.length, $('status').textContent.includes('sin confirmar: 1')],
         [['2026-04-06', '2026-04-20'], 14, true]);
 
       // Independent inputs: the form still shows the previous document.
@@ -211,7 +221,78 @@
       const fixed = new Date('2026-01-01T12:00:00Z');
       check('ICS reproducible y sin cambios en el formulario',
         [ics(all, fixed) === ics(all, fixed), ics(all, fixed).includes('DTSTAMP:20260101T120000Z'),
-          events.map(e => e.day)], [true, true, ['2026-04-06', '2026-04-20']]);
+          current.events.map(e => e.day)], [true, true, ['2026-04-06', '2026-04-20']]);
+    }
+    if (!baseline) {
+      const blank = initialState();
+      check('inicio sin hoja ni selección', [blank.document.parsed, blank.profile.selected,
+        blank.schedule.events.length, blank.filters.period], [null, '', 0, 'all']);
+      select('name', '');
+      check('deselección', [state.profile.selected, state.profile.preferred,
+        visibleEvents().length, $('result').hidden], ['', '', 0, true]);
+      await importSample('cruce');
+      check('importación sin preferencia', [current.covered.length, state.profile.selected,
+        $('name').disabled, $('result').hidden], [14, '', false, true]);
+      select('name', 'TEST-01');
+      const full = current.events;
+      select('period', '2026-12');
+      check('filtrar conserva la colección completa', [current.events === full, full.length,
+        current.shown.length, state.agenda.visibleMonth, $('next').disabled], [true, 8, 5, '2026-12', true]);
+      select('period', 'all');
+      $('calendar').querySelectorAll('button')[27].click();
+      check('selección de día', [state.agenda.selectedDay, $('daydetail').textContent.startsWith('2026-12-28')],
+        ['2026-12-28', true]);
+      $('next').click();
+      check('avanzar al año siguiente', [state.agenda.visibleMonth, state.agenda.selectedDay,
+        $('daydetail').textContent, state.filters.period], ['2027-01', '', '', 'all']);
+      $('prev').click();
+      check('retroceder de enero a diciembre', state.agenda.visibleMonth, '2026-12');
+      select('period', '2027-01');
+      select('name', 'TEST-02');
+      check('cambio de selección con filtro', [state.filters.period, state.profile.selected,
+        current.events.length, current.shown.length, $('list').children.length], ['2027-01', 'TEST-02', 2, 1, 1]);
+      // Capture the Blob passed to the browser without downloading it.
+      const create = URL.createObjectURL;
+      let exported;
+      try {
+        URL.createObjectURL = blob => { exported = blob; return create.call(URL, blob); };
+        exportAttempt(true);
+      } finally {
+        URL.createObjectURL = create;
+      }
+      const text = unfold(await exported.text());
+      check('ICS de la selección visible', [text.match(/BEGIN:VEVENT/g).length,
+        text.includes('UID:TEST-02%7C2027-01-04%7CCONSULTA%20MANANA%7C@mis-turnos.local'),
+        $('list').textContent.includes('2027-01-04')], [1, true, true]);
+      await importSample('servicios');
+      check('preferencia ausente en la hoja', [state.profile.preferred, state.profile.selected,
+        current.events.length, $('result').hidden], ['TEST-02', '', 0, true]);
+      await importSample('cruce');
+      check('recuperación automática de selección', [state.profile.selected, $('name').value,
+        $('result').hidden], ['TEST-02', 'TEST-02', false]);
+      select('name', 'TEST-01');
+      select('period', '2026-12');
+      const night = () => current.shown.find(e => e.day === '2026-12-30');
+      const originalId = night().id;
+      $('holidays').value = '';
+      $('save').click();
+      check('recalcular festivos', [night().end, night().hours, night().id === originalId,
+        state.filters.period], ['08:30', 10.5, true, '2026-12']);
+      const end = $('rules').querySelector('[data-key="CIP-HOSPIT NOCHE"][data-index="1"]');
+      end.value = '08:00';
+      $('save').click();
+      check('cambiar horario sin cambiar UID', [night().end, night().hours, night().id === originalId,
+        metrics()[1]], ['08:00', 10, true, '30 h']);
+      const restored = initialState();
+      check('recuperar preferencias sin activar perfil', [restored.profile.preferred, restored.profile.selected,
+        restored.settings.holidays, restored.settings.rules['CIP-HOSPIT NOCHE'][1]],
+        ['TEST-01', '', '', '08:00']);
+      await importSample('invalido');
+      check('importación fallida sin eventos exportables', [current.parsed, current.events.length,
+        state.profile.selected, $('result').hidden, $('export').disabled], [null, 0, '', true, true]);
+      await importSample('combinadas');
+      check('recuperación tras error y periodo incompatible', [state.filters.period, state.agenda.visibleMonth,
+        current.events.length, $('result').hidden], ['all', '2027-02', 2, false]);
     }
   } catch (error) {
     failures++;
