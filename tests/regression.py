@@ -86,6 +86,9 @@ def fixtures(baseline=False):
     if baseline:
         return
 
+    yield 'perfiles', word('ABRIL 2026', week('2026-04-06',
+        ('HOSPITAL TARDE', {0: A, 1: 'TEST 01'})))
+
     yield 'repetidos', word('ABRIL 2026', week('2026-04-06',
         ('HOSPITAL TARDE', {0: A + '/' + A, 1: '/'.join([A + ' (P)'] * 3)})))
     yield 'variantes', word('ABRIL 2026', week('2026-04-27',

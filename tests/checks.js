@@ -32,10 +32,11 @@
     await $('file').onchange();
   }
   async function load(key, reject = false) {
+    const previous = current.parsed;
     await importSample(key);
     if (reject) {
-      check(key + ' sin fechas exportables',
-        [current.parsed === null, $('export').disabled, $('status').textContent.includes('confirmar')],
+      check(key + ' no sustituye la hoja',
+        [current.parsed === previous, $('export').disabled === !state.profile.selected, $('status').textContent.includes('confirmar')],
         [true, true, true]);
       return;
     }
@@ -46,7 +47,17 @@
   const metrics = () => [...$('stats').querySelectorAll('strong')].map(e => e.textContent);
   const unfold = data => data.replace(/\r\n /g, '');
   // Exercise the real export handler without writing a calendar to disk.
-  function exportAttempt(accept) {
+  function confirmAction(id, accept) {
+    const original = window.confirm;
+    let message = '';
+    try {
+      window.confirm = text => { message = text; return accept; };
+      $(id).click();
+      return message;
+    } finally { window.confirm = original; }
+  }
+  let lastPrompt;
+  function exportAttempt(accept, period = state.filters.period) {
     const prompts = [];
     let clicks = 0;
     const confirm = window.confirm, click = HTMLAnchorElement.prototype.click;
@@ -54,8 +65,12 @@
       window.confirm = message => { prompts.push(message); return accept; };
       HTMLAnchorElement.prototype.click = () => { clicks++; };
       $('export').click();
+      select('exportPeriod', period);
+      $('download').click();
+      lastPrompt = prompts[0];
       return [prompts.length, prompts.some(s => s.includes('marcas distintas')), clicks];
     } finally {
+      if ($('exportPanel').open) $('exportPanel').close();
       window.confirm = confirm;
       HTMLAnchorElement.prototype.click = click;
     }
@@ -64,7 +79,39 @@
     // Synthetic holiday list, independent of the unverified shipping list.
     $('holidays').value = '2026-12-31';
     $('save').click();
+    if (!baseline) {
+      check('bienvenida sin navegación', [$('welcome').hidden, $('setup').hidden,
+        document.querySelector('nav').hidden], [false, false, true]);
+      let requests = 0;
+      $('file').onclick = e => { e.preventDefault(); requests++; };
+      $('importFirst').click();
+      check('importación directa de bienvenida', requests, 1);
+      localStorage.setItem('turnos-name', 'TEST-02');
+      check('preferencia histórica sin confirmar', initialState().profile.preferred, '');
+      await importSample('invalido');
+      check('primera importación inválida', [current.parsed, $('export').disabled], [null, true]);
+    }
     await load('cruce');
+    if (!baseline) {
+      confirmAction('remember', false);
+      check('rechazar perfil', state.profile.preferred, '');
+      check('selección inicial sin confirmar', [$('identity').hidden, $('begin').disabled,
+        $('people').options.length], [false, true, 3]);
+      $('search').value = 'test-01';
+      $('search').oninput();
+      check('buscar profesional', $('people').options.length, 2);
+      select('people', 'TEST-01');
+      $('begin').click();
+      check('Inicio personalizado', [state.screen, $('setup').hidden, $('greeting').textContent,
+        $('homeCoverage').textContent.includes('14 días')], ['inicio', true, 'Hola, TEST-01', true]);
+      let opened = false;
+      $('file').onclick = e => { e.preventDefault(); opened = true; };
+      $('importNew').click();
+      $('file').onclick = null;
+      check('nueva importación desde Inicio', opened, true);
+      check('confirmar perfil', [initialState().profile.preferred, $('scope').textContent], ['TEST-01', 'Mis turnos']);
+      if (state.agenda.visibleMonth === '2026-12') $('next').click();
+    }
     check('cobertura parcial', [current.covered.length, current.covered[0], current.covered.at(-1)],
       [14, '2026-12-28', '2027-01-10']);
     check('métricas', metrics(), ['8', '64,5 h', '7', '1']);
@@ -100,11 +147,26 @@
       ics(current.shown).includes('DTSTART:20270103T210000Z\r\nDTEND:20270104T073000Z')], [true, true]);
     for (const [day, expected] of [[4, 'Sin turno asignado'], [11, 'No cubierto por la hoja']]) {
       $('calendar').querySelectorAll('button')[day - 1].click();
-      check('día ' + day, $('daydetail').textContent.split(': ')[1], expected);
+      check('día ' + day, baseline ? $('daydetail').textContent.split(': ')[1] : $('daydetail').querySelector('p').textContent, expected);
     }
     select('name', 'TEST-02');
     check('cambio de profesional y filtro', [current.events.length, current.shown.length, current.shown[0].day,
       current.events.every(e => e.name === 'TEST-02')], [2, 1, '2027-01-04', true]);
+    if (!baseline) {
+      check('consulta temporal', [state.profile.preferred, $('temporary').hidden, $('back').hidden],
+        ['TEST-01', false, false]);
+      check('cancelar exportación ajena', exportAttempt(false), [1, false, 0]);
+      check('identificación al exportar', lastPrompt.includes('TEST-02'), true);
+      $('back').click();
+      check('regreso al habitual', [state.profile.selected, $('temporary').hidden], ['TEST-01', true]);
+      $('prev').click();
+      $('calendar').querySelectorAll('button')[27].click();
+      check('dos turnos en detalle', [$('daydetail').querySelectorAll('.shift').length,
+        $('daydetail').textContent.includes('Solapamiento')], [2, true]);
+      await importSample('combinadas');
+      check('INC-003 limpia día al sustituir', [state.agenda.selectedDay, state.agenda.visibleMonth,
+        $('daydetail').textContent.includes('2026')], ['', '2027-02', false]);
+    }
     await load('combinadas');
     check('mes completo', [current.covered.length, current.covered[0], current.covered.at(-1)], [28, '2027-02-01', '2027-02-28']);
     check('vertical', current.events.map(e => e.label), ['PLANTA NEO', 'PLANTA NEO']);
@@ -144,7 +206,7 @@
       check('orden inverso y filtro abril', [current.shown[0].mark, notices().includes('marcas distintas'),
         notices().includes('2026-05-01'), uids().length], ['', true, false, 1]);
       select('name', 'TEST-02');
-      check('aislamiento del profesional', [notices(), exportAttempt(false)], ['', [0, false, 1]]);
+      check('aislamiento del profesional', [notices(), exportAttempt(false)], ['', [1, false, 0]]);
       select('name', 'TEST-01');
       select('period', '2026-05');
       check('mayo excluye la colisión de abril', [notices().includes('2026-05-01'),
@@ -224,6 +286,7 @@
           current.events.map(e => e.day)], [true, true, ['2026-04-06', '2026-04-20']]);
     }
     if (!baseline) {
+      confirmAction('forget', true);
       const blank = initialState();
       check('inicio sin hoja ni selección', [blank.document.parsed, blank.profile.selected,
         blank.schedule.events.length, blank.filters.period], [null, '', 0, 'all']);
@@ -234,19 +297,22 @@
       check('importación sin preferencia', [current.covered.length, state.profile.selected,
         $('name').disabled, $('result').hidden], [14, '', false, true]);
       select('name', 'TEST-01');
+      confirmAction('remember', true);
+      if (state.agenda.visibleMonth === '2027-01') $('prev').click();
       const full = current.events;
       select('period', '2026-12');
       check('filtrar conserva la colección completa', [current.events === full, full.length,
-        current.shown.length, state.agenda.visibleMonth, $('next').disabled], [true, 8, 5, '2026-12', true]);
+        current.shown.length, state.agenda.visibleMonth, $('next').disabled], [true, 8, 5, '2026-12', false]);
       select('period', 'all');
       $('calendar').querySelectorAll('button')[27].click();
-      check('selección de día', [state.agenda.selectedDay, $('daydetail').textContent.startsWith('2026-12-28')],
+      check('selección de día', [state.agenda.selectedDay, $('daydetail').textContent.includes('28 de diciembre')],
         ['2026-12-28', true]);
       $('next').click();
       check('avanzar al año siguiente', [state.agenda.visibleMonth, state.agenda.selectedDay,
-        $('daydetail').textContent, state.filters.period], ['2027-01', '', '', 'all']);
+        $('daydetail').querySelectorAll('.shift').length, state.filters.period], ['2027-01', '', 0, 'all']);
       $('prev').click();
       check('retroceder de enero a diciembre', state.agenda.visibleMonth, '2026-12');
+      $('next').click();
       select('period', '2027-01');
       select('name', 'TEST-02');
       check('cambio de selección con filtro', [state.filters.period, state.profile.selected,
@@ -264,6 +330,8 @@
       check('ICS de la selección visible', [text.match(/BEGIN:VEVENT/g).length,
         text.includes('UID:TEST-02%7C2027-01-04%7CCONSULTA%20MANANA%7C@mis-turnos.local'),
         $('list').textContent.includes('2027-01-04')], [1, true, true]);
+      check('consulta no modifica preferencia', initialState().profile.preferred, 'TEST-01');
+      confirmAction('remember', true);
       await importSample('servicios');
       check('preferencia ausente en la hoja', [state.profile.preferred, state.profile.selected,
         current.events.length, $('result').hidden], ['TEST-02', '', 0, true]);
@@ -272,6 +340,7 @@
         $('result').hidden], ['TEST-02', 'TEST-02', false]);
       select('name', 'TEST-01');
       select('period', '2026-12');
+      confirmAction('remember', true);
       const night = () => current.shown.find(e => e.day === '2026-12-30');
       const originalId = night().id;
       $('holidays').value = '';
@@ -287,12 +356,46 @@
       check('recuperar preferencias sin activar perfil', [restored.profile.preferred, restored.profile.selected,
         restored.settings.holidays, restored.settings.rules['CIP-HOSPIT NOCHE'][1]],
         ['TEST-01', '', '', '08:00']);
+      const old = current.parsed;
       await importSample('invalido');
-      check('importación fallida sin eventos exportables', [current.parsed, current.events.length,
-        state.profile.selected, $('result').hidden, $('export').disabled], [null, 0, '', true, true]);
+      check('importación fallida mantiene agenda', [current.parsed === old, current.events.length,
+        state.profile.selected, $('result').hidden, $('export').disabled], [true, 8, 'TEST-01', false, false]);
       await importSample('combinadas');
       check('recuperación tras error y periodo incompatible', [state.filters.period, state.agenda.visibleMonth,
         current.events.length, $('result').hidden], ['all', '2027-02', 2, false]);
+      await importSample('cruce');
+      if (state.agenda.visibleMonth === '2027-01') $('prev').click();
+      $('calendar').querySelectorAll('button')[29].click();
+      check('noche con final al día siguiente', $('daydetail').textContent.includes('día siguiente'), true);
+      select('period', '2026-12');
+      $('export').click();
+      check('diálogo de exportación', [$('exportPanel').open, $('exportName').textContent,
+        $('exportPeriod').value], [true, 'Profesional · TEST-01', '2026-12']);
+      select('exportPeriod', '2027-01');
+      check('resumen independiente de estadísticas', [$('exportSummary').textContent,
+        state.filters.period, exportItems().length], ['3 turnos · 33 h conocidas', '2026-12', 3]);
+      $('close').click();
+      const before = JSON.stringify(state.agenda);
+      for (const screen of ['agenda', 'estadisticas', 'ajustes', 'inicio', 'agenda']) {
+        history.replaceState(null, '', '#' + screen);
+        navigate(true);
+        check('navegar a ' + screen, [$(screen).hidden, document.activeElement.tagName,
+          document.querySelector('nav [aria-current]').hash, JSON.stringify(state.agenda) === before,
+          state.filters.period], [false, 'H1', '#' + screen, true, '2026-12']);
+      }
+      $('today').click();
+      check('hoy en Madrid', state.agenda.selectedDay, madridDay());
+      check('sin cambio de perfil tras navegar', state.profile.selected, 'TEST-01');
+      renderHome(new Date('2027-01-02T03:00:00Z'));
+      check('Inicio incluye noche en curso y siguiente fuera del filtro',
+        ['En curso', 'CIP-HOSPIT NOCHE', 'Próximo turno', 'HOSPITAL TARDE (R)']
+          .every(t => $('upcoming').textContent.includes(t)), true);
+      await importSample('perfiles');
+      check('coincidencias ambiguas sin selección automática', [state.profile.selected, state.profile.preferred,
+        $('status').textContent.includes('coincidencias'), $('export').disabled], ['', 'TEST-01', true, true]);
+      select('name', 'TEST 01');
+      check('elección explícita tras ambigüedad', [current.events.length, current.events[0].day,
+        state.profile.preferred], [1, '2026-04-07', 'TEST-01']);
     }
   } catch (error) {
     failures++;

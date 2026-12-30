@@ -29,7 +29,7 @@ const initialHolidays = '2026-01-01 2026-01-06 2026-04-02 2026-04-03 2026-05-01 
   '\n'
 );
 
-// La preferencia histórica recuerda la última selección, sin confirmar un perfil habitual.
+// Solo se recupera una preferencia confirmada explícitamente.
 function readPreferences() {
   const settings = { rules: structuredClone(defaults), holidays: initialHolidays };
   let preferred = '';
@@ -41,7 +41,7 @@ function readPreferences() {
     }
   } catch { }
   try {
-    preferred = localStorage.getItem('turnos-name') || '';
+    preferred = localStorage.getItem('saniturn-habitual') || '';
   } catch { }
   return { settings, preferred };
 }
@@ -49,6 +49,7 @@ function readPreferences() {
 function initialState() {
   const { settings, preferred } = readPreferences();
   return {
+    screen: 'inicio',
     document: { parsed: null },
     profile: { preferred, selected: '' },
     schedule: { events: [] },
@@ -78,7 +79,7 @@ function line(a, b) {
 }
 
 function status(s) {
-  $('status').textContent = s
+  $('setupStatus').textContent = $('status').textContent = s
 }
 
 for (const [k, v] of Object.entries(state.settings.rules)) {
@@ -87,6 +88,7 @@ for (const [k, v] of Object.entries(state.settings.rules)) {
   for (let i = 0; i < 2; i++) {
     const x = el('input');
     x.type = 'time';
+    x.setAttribute('aria-label', k + (i ? ' fin' : ' inicio'));
     x.value = v[i];
     x.dataset.key = k;
     x.dataset.index = i;
@@ -104,9 +106,9 @@ $('save').onclick = () => {
   state.settings.holidays = $('holidays').value;
   try {
     localStorage.setItem('turnos-config', JSON.stringify(state.settings));
-    status('Configuración guardada en este dispositivo.')
+    $('configStatus').textContent = 'Configuración guardada en este dispositivo.';
   } catch {
-    status('Configuración aplicada, pero no se pudo guardar.')
+    $('configStatus').textContent = 'Configuración aplicada, pero no se pudo guardar.';
   }
   if (state.document.parsed && state.profile.selected) calculate()
 };
@@ -329,8 +331,9 @@ function eventMetrics(items) {
   };
 }
 
+const types = ['Mañana', 'Tarde', 'Noche', 'Refuerzo', 'Sin clasificar'];
+
 function breakdownData(items, mode) {
-  const types = ['Mañana', 'Tarde', 'Noche', 'Refuerzo', 'Sin clasificar'];
   const data = types.map(type => ({ type, ...totals(items.filter(e => e.type === type)) }));
   const total = data.reduce((sum, d) => sum + d[mode], 0);
   const services = [...new Set(items.map(e => e.label))].map(label => ({
@@ -382,25 +385,46 @@ function eventWarnings(items, notes, holidays) {
   return [...new Set(warn)];
 }
 
-// Adaptación al formulario actual. La cobertura incluye días sin asignaciones.
-function calculate() {
-  const { assignments, dates } = state.document.parsed;
-  const { rules, holidays } = state.settings;
-  state.schedule.events = buildEvents(assignments, state.profile.selected, rules, holidays);
-  const periods = [...new Set(dates.map(d => d.slice(0, 7)))];
-  if (!periods.includes(state.filters.period)) state.filters.period = 'all';
-  $('period').replaceChildren(
-    new Option('Todo el documento', 'all'),
-    ...periods.map(m => new Option(m, m))
-  );
-  $('period').value = state.filters.period;
-  state.agenda.visibleMonth = state.filters.period === 'all' ? periods[0] : state.filters.period;
-  $('result').hidden = false;
-  render()
+// Un único selector gobierna todas las vistas. Las consultas no escriben preferencias.
+function fillPeriods(select, period) {
+  const dates = state.document.parsed.dates;
+  const months = [...new Set(dates.map(d => d.slice(0, 7)))];
+  select.replaceChildren(new Option('Toda la hoja', 'all'),
+    ...months.map(m => new Option(monthLabel(m), m)));
+  select.value = months.includes(period) ? period : 'all';
 }
 
-// Resumen, listado y avisos del periodo seleccionado.
+function calculate() {
+  const { assignments } = state.document.parsed;
+  const { rules, holidays } = state.settings;
+  state.schedule.events = buildEvents(assignments, state.profile.selected, rules, holidays);
+  fillPeriods($('period'), state.filters.period);
+  state.filters.period = $('period').value;
+  render();
+  calendar();
+  renderHome();
+}
+
 const fmt = n => n.toLocaleString('es-ES');
+const dayLabel = day => date(day).toLocaleDateString('es-ES', {
+  weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC'
+});
+const monthLabel = month => date(month + '-01').toLocaleDateString('es-ES', {
+  month: 'long', year: 'numeric', timeZone: 'UTC'
+});
+
+function madridDay(now = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'Europe/Madrid'
+  }).formatToParts(now);
+  const values = Object.fromEntries(parts.map(p => [p.type, p.value]));
+  return [values.year, values.month, values.day].join('-');
+}
+
+function warningsFor(items) {
+  return eventWarnings(items, state.document.parsed.notes, state.settings.holidays)
+    .map(w => el('p', w, 'warning'));
+}
 
 function render() {
   const shown = visibleEvents();
@@ -416,14 +440,7 @@ function render() {
     return e
   }));
   renderBreakdown(shown);
-  $('list').replaceChildren(...shown.map(e => line(
-    e.day + ' · ' + e.label + (e.mark ? ' (' + e.mark + ')' : ''),
-    e.start ? e.start + '–' + e.end + (e.endDay !== e.day ? ' (+1)' : '') : 'Sin horario'
-  )));
-  const warnings = eventWarnings(shown, state.document.parsed.notes, state.settings.holidays);
-  $('warnings').replaceChildren(...warnings.map(w => el('p', w, 'warning')));
-  $('export').disabled = !shown.length;
-  calendar(shown);
+  $('warnings').replaceChildren(...warningsFor(shown));
 }
 
 function renderBreakdown(shown) {
@@ -488,36 +505,122 @@ $('chartMode').onchange = () => {
   renderBreakdown(visibleEvents());
 };
 
-// La cobertura procede del documento completo, incluso en días sin asignaciones.
-function calendar(shown = visibleEvents()) {
-  const { visibleMonth: month, selectedDay: selected } = state.agenda;
-  const covered = state.document.parsed.dates;
-  const first = date(month + '-01'),
-    n = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate(),
-    offset = (first.getUTCDay() + 6) % 7;
-  $('month').textContent = first.toLocaleDateString('es-ES', { month: 'long', year: 'numeric', timeZone: 'UTC' });
-  $('calendar').replaceChildren(...['L', 'M', 'X', 'J', 'V', 'S', 'D'].map(d => el('strong', d)));
-  for (let i = 0; i < offset; i++)
-    $('calendar').append(el('span'));
-  for (let i = 1; i <= n; i++) {
-    const d = month + '-' + String(i).padStart(2, '0'),
-      a = eventsForDay(shown, d),
-      b = el('button', i, (!covered.includes(d) ? 'outside' : a.length ? 'busy' : '') + (selected === d ? ' selected' : ''));
-    for (const e of a)
-      b.append(el('small', e.mark === 'R' ? 'Refuerzo' : e.label));
-    b.onclick = () => {
-      state.agenda.selectedDay = d;
-      calendar()
-    };
-    $('calendar').append(b)
+// Agenda usa el mes visible, independientemente del periodo estadístico.
+const typeIndex = e => e.start ? types.indexOf(e.type) : 4;
+const service = e => e.label.replace(/\bMANANA\b/g, 'MAÑANA') + (e.mark ? ' (' + e.mark + ')' : '');
+const timeRange = e => e.start ? e.start + '–' + e.end + (e.endDay !== e.day ? ' (+1)' : '') : 'Sin horario';
+
+for (const [i, label] of ['Mañana', 'Tarde', 'Noche', 'Refuerzo', 'Desconocido', 'Sin cobertura'].entries()) {
+  const item = el('span', label);
+  item.prepend(el('i', '', 'tone' + i));
+  $('legend').append(item);
+}
+
+function shiftCard(e) {
+  const card = el('div', undefined, 'shift tone' + typeIndex(e));
+  card.append(el('span', e.type, 'badge'), el('h3', service(e)), el('strong', timeRange(e)));
+  if (e.start) card.append(el('small', fmt(e.hours) + ' h' + (e.endDay !== e.day ? ' · Termina al día siguiente' : '')));
+  return card;
+}
+
+function summary(node, items) {
+  const m = eventMetrics(items);
+  node.replaceChildren(line('Turnos', m.count), line('Horas conocidas', fmt(m.hours) + ' h'));
+  if (m.unknown) node.append(line('Sin horario', m.unknown));
+}
+
+function renderHome(now = new Date()) {
+  if (!state.profile.selected) return;
+  const today = madridDay(now);
+  const stamp = now.toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
+  const events = state.schedule.events;
+  const active = events.filter(e => e.start && e.day <= today && e.endDay >= today
+    && utc(e.day, e.start) <= stamp && utc(e.endDay, e.end) > stamp);
+  const next = events.find(e => e.start && (e.day > today || (e.day === today && utc(e.day, e.start) > stamp)));
+  $('todayLabel').textContent = dayLabel(today);
+  const box = $('upcoming');
+  box.replaceChildren();
+  for (const e of active) box.append(el('h2', 'En curso'), shiftCard(e));
+  if (next) box.append(el('h2', 'Próximo turno'), el('p', dayLabel(next.day)), shiftCard(next));
+  else box.append(el('h2', 'Sin próximo turno conocido'));
+  if (!state.document.parsed.dates.includes(today)) box.append(el('p', 'Hoy no está cubierto por la hoja.'));
+  if (events.some(e => !e.start && e.day >= today)) box.append(el('p', 'Hay turnos pendientes de horario.'));
+  summary($('homeStats'), events);
+}
+
+function showDay(day) {
+  const detail = $('daydetail');
+  detail.replaceChildren(el('div', 'Detalle del día', 'eyebrow'));
+  if (!day) {
+    detail.append(el('p', 'Selecciona un día para consultar sus turnos.'));
+    return;
   }
-  const a = eventsForDay(shown, selected);
-  $('daydetail').textContent = selected
-    ? selected + ': ' + (a.length
-      ? a.map(e => e.label + ' ' + (e.start || '?') + '–' + (e.end || '?')).join(' · ')
-      : covered.includes(selected) ? 'Sin turno asignado' : 'No cubierto por la hoja')
-    : '';
-  $('prev').disabled = $('next').disabled = state.filters.period !== 'all'
+  const items = eventsForDay(state.schedule.events, day);
+  detail.append(el('h2', dayLabel(day)));
+  if (!items.length) {
+    const covered = state.document.parsed.dates.includes(day);
+    detail.append(el('p', covered ? 'Sin turno asignado' : 'No cubierto por la hoja'));
+    return;
+  }
+  const tomorrow = add(day, 1);
+  const nearby = state.schedule.events.filter(e => e.day === day || e.endDay === day || e.day === tomorrow);
+  const warnings = eventWarnings(items, [], state.settings.holidays);
+  for (const [a, b] of findOverlaps(nearby)) {
+    if (a.day !== b.day && (a.day === day || b.day === day))
+      warnings.push('Solapamiento: ' + a.day + ' ' + service(a) + ' / ' + service(b));
+  }
+  detail.append(...items.map(shiftCard), ...warnings.map(w => el('p', w, 'warning')));
+}
+
+function selectDay(day) {
+  state.agenda.selectedDay = day;
+  for (const b of $('calendar').querySelectorAll('button'))
+    b.setAttribute('aria-pressed', String(b.dataset.day === day));
+  showDay(day);
+}
+
+function calendar() {
+  const month = state.agenda.visibleMonth;
+  const first = date(month + '-01');
+  const n = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
+  const offset = (first.getUTCDay() + 6) % 7;
+  const today = madridDay();
+  const items = eventsForPeriod(state.schedule.events, month);
+  const grid = $('calendar');
+  $('month').textContent = monthLabel(month);
+  grid.replaceChildren(...['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'].map(d => el('strong', d)));
+  for (let i = 0; i < offset; i++) grid.append(el('span'));
+  for (let i = 1; i <= n; i++) {
+    const day = month + '-' + String(i).padStart(2, '0');
+    const shifts = eventsForDay(items, day);
+    const covered = state.document.parsed.dates.includes(day);
+    const b = el('button', undefined, covered ? '' : 'outside');
+    b.dataset.day = day;
+    if (day === today) b.setAttribute('aria-current', 'date');
+    const label = shifts.length ? shifts.map(e => service(e) + ' ' + e.type + ' ' + timeRange(e)).join(', ')
+      : covered ? 'Sin turno asignado' : 'Sin cobertura';
+    b.setAttribute('aria-label', dayLabel(day) + ', ' + label);
+    b.append(el('span', i, 'number'));
+    const marks = el('span', undefined, 'marks');
+    for (const e of shifts) {
+      const index = typeIndex(e);
+      const mark = el('span', undefined, 'mark tone' + index);
+      mark.append(el('b', ['M', 'T', 'N', 'R', '?'][index]), el('span', timeRange(e)), el('small', service(e)));
+      marks.append(mark);
+    }
+    b.append(marks);
+    b.onclick = () => {
+      selectDay(day);
+      if (matchMedia('(max-width: 767px)').matches)
+        $('daydetail').scrollIntoView({ block: 'nearest' });
+    };
+    grid.append(b);
+  }
+  selectDay(state.agenda.selectedDay);
+  if (state.document.parsed.dates.some(d => d.startsWith(month))) summary($('monthStats'), items);
+  else $('monthStats').textContent = 'Mes sin cobertura documental.';
+  $('list').replaceChildren(...items.map(e => line(e.day + ' · ' + service(e), timeRange(e))));
+  if (!items.length) $('list').textContent = 'Sin turnos conocidos en este mes.';
 }
 
 function move(n) {
@@ -527,60 +630,139 @@ function move(n) {
   state.agenda.selectedDay = '';
   calendar();
 }
-
 $('prev').onclick = () => move(-1);
 $('next').onclick = () => move(1);
+$('today').onclick = () => {
+  const day = madridDay();
+  state.agenda = { visibleMonth: day.slice(0, 7), selectedDay: day };
+  calendar();
+};
 $('period').onchange = () => {
   state.filters.period = $('period').value;
-  if (state.filters.period !== 'all') state.agenda.visibleMonth = state.filters.period;
-  state.agenda.selectedDay = '';
   render();
 };
 
-// Solo una selección explícita modifica la preferencia guardada.
-$('name').onchange = () => {
-  state.profile.selected = $('name').value;
-  state.profile.preferred = state.profile.selected;
-  try {
-    localStorage.setItem('turnos-name', state.profile.preferred);
-  } catch { }
-  if (state.document.parsed && state.profile.selected) {
-    calculate();
-  } else {
-    state.schedule.events = [];
-    $('result').hidden = true;
+function updateProfile() {
+  const { selected, preferred } = state.profile;
+  const setup = !preferred;
+  $('setup').hidden = !setup;
+  for (const node of document.querySelectorAll('header, nav, main')) node.hidden = setup;
+  $('welcome').hidden = !!state.document.parsed;
+  $('identity').hidden = !state.document.parsed;
+  $('greeting').textContent = selected && selected !== preferred ? 'Turnos de ' + selected : 'Hola, ' + preferred;
+  const temporary = selected && selected !== preferred;
+  const available = preferred && [...$('name').options].some(o => o.value === preferred);
+  $('habitual').textContent = preferred || 'Sin confirmar';
+  $('remember').disabled = !temporary;
+  $('forget').hidden = !preferred;
+  $('temporary').hidden = !temporary;
+  $('temporaryText').textContent = 'Consulta temporal · ' + selected + ' · Solo lectura';
+  $('back').hidden = !available;
+  $('scope').textContent = !selected ? 'Sin selección' : temporary ? 'Consulta temporal · ' + selected : 'Mis turnos';
+  $('export').disabled = !selected;
+  for (const id of ['result', 'agendaContent', 'homeContent', 'openAgenda']) $(id).hidden = !selected;
+  $('empty').hidden = !!selected || state.screen === 'ajustes';
+  if (state.document.parsed) {
+    $('emptyTitle').textContent = 'Elige un profesional';
+    $('emptyText').textContent = 'Selecciona un nombre en la cabecera para consultar la hoja activa.';
+    $('start').textContent = 'Importar nueva hoja';
   }
-};
+}
 
-$('file').onchange = async () => {
-  state.document.parsed = null;
-  state.profile.selected = '';
-  state.schedule.events = [];
-  $('result').hidden = true;
-  $('name').disabled = true;
-  $('export').disabled = true;
+function consult(name) {
+  state.profile.selected = name;
+  $('name').value = name;
+  if (name) calculate();
+  else state.schedule.events = [];
+  updateProfile();
+}
+
+function setPreferred(name) {
+  if (!confirm(name ? '¿Confirmas a ' + name + ' como tu profesional habitual en este dispositivo?'
+    : '¿Olvidar el profesional habitual en este dispositivo?')) return;
+  savePreferred(name);
+}
+
+function savePreferred(name) {
   try {
-    const f = $('file').files[0];
-    if (!f) return;
+    if (name) localStorage.setItem('saniturn-habitual', name);
+    else localStorage.removeItem('saniturn-habitual');
+    localStorage.removeItem('turnos-name');
+    status(name ? 'Profesional habitual guardado.' : 'Preferencia eliminada.');
+  } catch {
+    status('No se pudo guardar la preferencia. Solo se aplica a esta sesión.');
+  }
+  state.profile.preferred = name;
+  if (!name) filterPeople();
+  updateProfile();
+}
+
+$('name').onchange = () => consult($('name').value);
+$('remember').onclick = () => setPreferred(state.profile.selected);
+$('forget').onclick = () => setPreferred('');
+$('back').onclick = () => consult(state.profile.preferred);
+
+function filterPeople() {
+  const query = norm($('search').value);
+  const names = [...$('name').options].map(o => o.value).filter(n => n && n.includes(query));
+  $('people').replaceChildren(new Option(names.length ? 'Selecciona tu nombre' : 'Sin coincidencias', ''),
+    ...names.map(n => new Option(n, n)));
+  $('begin').disabled = true;
+}
+
+$('search').oninput = filterPeople;
+$('people').onchange = () => { $('begin').disabled = !$('people').value; };
+$('begin').onclick = () => {
+  const name = $('people').value;
+  if (!name) return;
+  savePreferred(name);
+  consult(name);
+  history.replaceState(null, '', '#inicio');
+  navigate(true);
+};
+for (const id of ['start', 'importNew', 'importFirst', 'another'])
+  $(id).onclick = () => $('file').click();
+
+// Una lectura fallida no debe invalidar la hoja que sigue visible.
+$('file').onchange = async () => {
+  const f = $('file').files[0];
+  if (!f) return;
+  $('file').disabled = true;
+  try {
     if (f.size > 15000000) throw Error('Archivo demasiado grande');
     status('Leyendo documento…');
     const parsed = parse(await unzipDoc(await f.arrayBuffer()), f.name);
-    state.document.parsed = parsed;
     const names = [...new Set(parsed.assignments.map(a => a.name))].sort();
-    $('name').replaceChildren(new Option('Selecciona un profesional', ''), ...names.map(n => new Option(n, n)));
-    $('name').disabled = false;
+    if (!names.length) throw Error('No se encontraron profesionales en esta hoja.');
     const { preferred } = state.profile;
-    state.profile.selected = names.includes(preferred) ? preferred : '';
-    $('name').value = state.profile.selected;
-    status(
-      'Periodo detectado: ' + parsed.dates[0] + ' a ' + parsed.dates.at(-1)
-      + ' · ' + parsed.dates.length + ' días cubiertos. '
-      + (parsed.excluded ? 'Semanas excluidas por fechas sin confirmar: ' + parsed.excluded + '. ' : '')
-      + (state.profile.selected ? '' : 'Selecciona un profesional para ver sus turnos.')
-    );
-    if (state.profile.selected) calculate()
+    // Evitar autoselección si varias grafías difieren solo en espacios o puntuación.
+    const compact = n => n.replace(/[^\p{L}\p{N}]/gu, '');
+    const key = compact(preferred);
+    const matches = key ? names.filter(n => compact(n) === key) : [];
+    const selected = matches.length === 1 && matches[0] === preferred ? preferred : '';
+    const reason = !preferred || selected ? '' : matches.length > 1
+      ? 'Hay varias coincidencias posibles. ' : 'No se encontró el habitual exacto. ';
+    state.document.parsed = parsed;
+    const today = madridDay();
+    state.agenda = { visibleMonth: (parsed.dates.includes(today) ? today : parsed.dates[0]).slice(0, 7), selectedDay: '' };
+    state.filters.period = 'all';
+    $('name').replaceChildren(new Option('Selecciona profesional', ''), ...names.map(n => new Option(n, n)));
+    $('name').disabled = false;
+    $('coverage').textContent = parsed.dates[0] + ' a ' + parsed.dates.at(-1) + ' · ' + parsed.dates.length + ' días cubiertos';
+    $('homeCoverage').textContent = $('coverage').textContent;
+    $('search').value = '';
+    if (!preferred) filterPeople();
+    else $('people').replaceChildren();
+    status((parsed.excluded ? 'Semanas excluidas por fechas sin confirmar: ' + parsed.excluded + '. ' : '')
+      + reason + (!preferred ? '' : selected ? 'Hoja cargada.' : 'Selecciona un profesional en la cabecera.'));
+    consult(selected);
+    if (!preferred) $('search').focus();
+    else window.scrollTo(0, 0);
   } catch (e) {
-    status(e.message)
+    status(e.message + (state.document.parsed ? ' Se conserva la hoja anterior.' : ''));
+  } finally {
+    $('file').value = '';
+    $('file').disabled = false;
   }
 };
 
@@ -654,10 +836,32 @@ function prepareExport(items, professional) {
   };
 }
 
+function exportItems() {
+  return eventsForPeriod(state.schedule.events, $('exportPeriod').value);
+}
+
+function previewExport() {
+  const items = exportItems();
+  const metrics = eventMetrics(items);
+  $('exportSummary').textContent = metrics.count + ' turnos · ' + fmt(metrics.hours) + ' h conocidas';
+  $('exportWarnings').replaceChildren(...warningsFor(items));
+  $('download').disabled = !items.length;
+}
+
 $('export').onclick = () => {
-  const shown = visibleEvents();
-  const { conflicts, hasPending, filename } = prepareExport(shown, state.profile.selected);
+  $('exportName').textContent = 'Profesional · ' + state.profile.selected;
+  fillPeriods($('exportPeriod'), state.agenda.visibleMonth);
+  previewExport();
+  $('exportPanel').showModal();
+};
+$('close').onclick = () => $('exportPanel').close();
+$('exportPeriod').onchange = previewExport;
+$('download').onclick = () => {
+  const shown = exportItems();
+  const { selected, preferred } = state.profile;
+  const { conflicts, hasPending, filename } = prepareExport(shown, selected);
   if (!filename) return;
+  if (selected !== preferred && !confirm('¿Exportar los turnos de ' + selected + '? Es una consulta temporal.')) return;
   if (conflicts && !confirm('Turnos con marcas distintas: ' + conflicts
     + '. Solo se exportará la última asignación de cada turno afectado. ¿Continuar?'))
     return;
@@ -670,6 +874,33 @@ $('export').onclick = () => {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 60000)
 };
+
+function navigate(focus) {
+  const target = location.hash.slice(1);
+  const links = [...document.querySelectorAll('nav a')];
+  state.screen = links.some(a => a.hash === location.hash) ? target : 'inicio';
+  if ($('exportPanel').open) $('exportPanel').close();
+  for (const a of links) {
+    const id = a.hash.slice(1);
+    $(id).hidden = id !== state.screen;
+    if (id === state.screen) a.setAttribute('aria-current', 'page');
+    else a.removeAttribute('aria-current');
+  }
+  updateProfile();
+  if (state.screen === 'inicio') renderHome();
+  if (focus) {
+    $(state.screen).querySelector('h1').focus({ preventScroll: true });
+    window.scrollTo(0, 0);
+  }
+}
+window.addEventListener('hashchange', () => navigate(true));
+navigate(false);
+setInterval(() => {
+  if (!document.hidden && state.screen === 'inicio') renderHome();
+}, 60000);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && state.screen === 'inicio') renderHome();
+});
 
 // Registro de la PWA cuando se sirve desde un origen compatible.
 if ('serviceWorker' in navigator && location.protocol !== 'file:')
