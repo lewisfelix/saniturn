@@ -24,7 +24,7 @@ class Assets(BaseHTTPRequestHandler):
             return
         data = (ROOT / name).read_bytes()
         if self.updated and name == 'sw.js':
-            data = data.replace(b'mis-turnos-', b'mis-turnos-test-', 1)
+            data = data.replace(b'2.0.0-rc.1', b'test-update', 1)
         self.send_response(200)
         self.send_header('Content-Type', mimetypes.guess_type(name)[0])
         self.send_header('Cache-Control', 'no-store')
@@ -106,9 +106,11 @@ def test(profile, url):
         tab.wait("!$('editor').open")
         manual_id = tab.evaluate("Object.keys(state.changes.added)[0]")
         check('changes persisted', "agendaRecord('read').then(r => changeCount(r.changes) === 3)")
+        tab.evaluate("caches.open('saniturn-shell:other:1').then(() => true)")
         Assets.updated = True
         tab.evaluate("navigator.serviceWorker.ready.then(r => r.update()).then(() => true)")
-        tab.wait("caches.keys().then(keys => keys.length === 1 && keys[0].startsWith('mis-turnos-test-'))")
+        tab.wait("caches.keys().then(keys => keys.some(k => k.endsWith(':test-update')) && !keys.some(k => k.endsWith(':2.0.0-rc.1')))")
+        check('preserve other cache', "caches.has('saniturn-shell:other:1')")
         check('cache update preserves agenda', "agendaRecord('read').then(r => r.revision === storage.revision)")
 
     with browser(CHROME, profile) as tab:

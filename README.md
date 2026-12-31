@@ -1,22 +1,42 @@
-# Saniturn v1.0 — primera versión de prueba
+# Saniturn 2.0.0-rc.1
 
-## Publicación en GitHub Pages
-1. Crea un repositorio nuevo (por ejemplo `mis-turnos`) en GitHub. Para Pages gratuito normalmente será público. No subas hojas de turnos, calendarios personales ni capturas con datos reales.
-2. Descomprime el ZIP y sube los archivos de esta carpeta a la raíz del repositorio (index.html, app.js, style.css, sw.js, manifest.json, iconos y este README).
-3. En Settings > Pages, selecciona Deploy from a branch, rama main y / (root). Guarda. GitHub mostrará la URL cuando termine el despliegue.
-4. Abre esa URL en Safari. En Compartir, selecciona Añadir a pantalla de inicio. Espera a que aparezca «Recursos offline preparados». Comprueba que abre en modo avión.
+Saniturn es una aplicación web personal para consultar y organizar turnos sanitarios. Es una herramienta no oficial, sin afiliación a Sanitas. Esta versión es candidata a publicación. Comprueba las fechas y los horarios con la planificación de tu centro.
 
-## Uso
-Selecciona un DOCX, escribe o selecciona el nombre exacto (se ignoran tildes y mayúsculas), revisa las fechas y turnos, filtra el periodo y exporta el ICS. El nombre se recuerda localmente tras seleccionarlo. Para un DOC antiguo, abre Word o LibreOffice y guarda como DOCX localmente. No uses conversores en línea.
+## Instalación
 
-## Horarios y límites
-Los horarios de María se han configurado según las indicaciones recibidas. Consulta tarde se interpreta como Hospital. R prevalece sobre la fila; P no modifica el horario. La noche termina al día siguiente a las 09:00 si es sábado, domingo o festivo configurado. La lista inicial de festivos de Madrid capital no se ha contrastado oficialmente: cubre 2026 y algunos días de enero de 2027; revísala y amplíala en Configuración. Las horas son nominales de reloj, no ajustadas al cambio de hora de verano/invierno. El ICS sí convierte a UTC desde Europe/Madrid. Los turnos sin horario conocido se marcan para revisión y solo se exportan como día completo previa confirmación. Otros profesionales pueden tener turnos especiales sin reglas definidas. No se garantiza interpretación de formatos de Word distintos de los ejemplos. Comprueba siempre el periodo detectado, especialmente si empieza en el mes anterior o tiene semanas omitidas. Los identificadores son estables, pero el calendario receptor puede duplicar importaciones. No se fusionan documentos ni se guarda un histórico.
+Abre la dirección HTTPS de Saniturn en un navegador actualizado. Para usarla como aplicación instalada, instala primero y configura tu agenda desde el icono. El navegador y la aplicación instalada pueden utilizar almacenamientos separados.
 
-## Privacidad
-No hay backend, dependencias externas, analítica ni carga de documentos. El lector usa las APIs nativas del navegador y mantiene los datos en memoria; localStorage conserva nombre y configuración. La política CSP bloquea conexiones de la página. GitHub puede registrar accesos al sitio. El calendario exportado puede sincronizarse con el proveedor de calendario elegido. El service worker almacena los recursos estáticos, no las hojas. Al actualizar la app, cambia CACHE en sw.js para renovar los recursos. Se necesita un navegador moderno con DecompressionStream('deflate-raw').
+- **iPhone o iPad**. En Safari, pulsa Compartir, elige «Añadir a pantalla de inicio», activa «Abrir como app web» si aparece y confirma.
+- **Windows y otros ordenadores**. En Chrome o Edge, usa la opción de instalación de la barra de direcciones o del menú del navegador. En versiones compatibles de Safari para Mac, utiliza «Añadir al Dock». También puedes utilizar la web sin instalarla.
 
-## Pruebas
-Se ejecutó el lector y el generador ICS en Chromium mediante una página de prueba con los dos documentos reales (el DOC convertido localmente a DOCX): septiembre 23 eventos, 174 h; diciembre-enero 20 eventos, 157 h. Se revisó el listado contra las hojas. La navegación a localhost y file:// estaba bloqueada en el entorno de pruebas; no se ha verificado el despliegue real, service worker, CSP en producción ni Safari/iOS. Antes de usar en producción, probar modo avión, importación ICS, festivos y ausencia de peticiones externas. Ningún documento real ni nombre de trabajador está incluido en el paquete.
+Espera a que Ajustes indique «Recursos disponibles sin conexión». Abre de nuevo la aplicación sin red para comprobarlo. Para consultar tus turnos después de cerrar, activa también el guardado local. La caché sin conexión conserva los recursos de la aplicación.
 
-### v1.3
-Desglose plegable por horas o turnos, con gráfico circular y detalle por servicio. Las horas desconocidas se indican aparte.
+## Primera hoja y perfil
+
+1. Importa una hoja de Word en formato DOCX con mes y año en el título o nombre de archivo, tablas semanales, una columna de servicio y siete columnas de lunes a domingo con los números de día. Otros diseños pueden no interpretarse correctamente. Para un archivo DOC antiguo, guarda una copia DOCX en Word o LibreOffice en tu dispositivo.
+2. Busca tu nombre, elige si quieres recordar tus turnos en ese dispositivo y confirma. Si el guardado está desactivado, las asignaciones y cambios solo duran durante la sesión.
+3. Revisa la cobertura, las advertencias y los horarios. Una fecha sin cobertura no equivale a un día libre. Las semanas con fechas que no se pueden confirmar se excluyen. Los nombres que coinciden tras normalizar mayúsculas y tildes pueden resultar indistinguibles.
+
+Puedes consultar temporalmente a otros profesionales en modo de solo lectura mientras la hoja esté abierta. Para volver a consultarlos tras cerrar, importa la hoja de nuevo. Solo hay una planificación activa. Si confirmas su sustitución, se descartan sus cambios personales. No se conserva histórico.
+
+## Agenda, horarios y estadísticas
+
+Selecciona un día para añadir, editar o eliminar turnos y añadir notas. Puedes restaurar un original modificado o eliminado. La restauración descarta la edición y la nota. Las altas manuales eliminadas no se recuperan. Revisa los avisos de solapamiento y duplicados. Si hay variantes para una misma asignación, se utiliza provisionalmente la última.
+
+Los horarios se interpretan en Europe/Madrid. Un fin anterior al inicio corresponde al día siguiente. La noche CIP-HOSPIT termina a las 09:00 si el día de fin es sábado, domingo o festivo configurado y a las 08:30 en los demás casos. La marca R prevalece sobre la fila y P mantiene el horario habitual. Revisa las mañanas de Costa Rica y los refuerzos especiales. Los horarios desconocidos quedan pendientes de confirmación.
+
+La lista inicial incluye los festivos de Madrid capital de 2026 y el 1 y 6 de enero de 2027. Revisa los horarios y completa los festivos de otros periodos en Ajustes. Las estadísticas suman horas nominales programadas sin compensar cambios de hora y excluyen de la suma los turnos sin horario.
+
+## Exportación de calendario
+
+En Agenda pulsa «Exportar», selecciona el periodo y comprueba el profesional, el resumen y los avisos. El archivo ICS incluye la agenda activa en ese momento, con altas y cambios, sin eliminaciones ni notas personales. Los turnos pendientes pueden exportarse como eventos de día completo previa confirmación. Importa el archivo en tu calendario y comprueba el resultado.
+
+No hay sincronización. Una nueva importación puede duplicar eventos. Saniturn no actualiza ni borra entradas anteriores de calendarios externos. El nombre del archivo y su contenido pueden identificar al profesional. Tu proveedor de calendario podría sincronizarlos.
+
+## Privacidad y almacenamiento
+
+El DOCX se procesa en el dispositivo. Saniturn no envía la hoja ni los turnos a un servidor y no utiliza cuentas, analítica ni dependencias remotas. El alojamiento recibe las solicitudes normales de los recursos web.
+
+El navegador recuerda el perfil habitual, los horarios y los festivos. Con tu confirmación, IndexedDB conserva las asignaciones propias, cobertura, avisos de la hoja, cambios y notas. No conserva el Word, el XML, la lista de compañeros ni los archivos ICS. Puedes desactivar el guardado o borrar los datos de Saniturn desde Ajustes.
+
+No hay copia de seguridad ni sincronización entre dispositivos. Mantén el documento original. Borrar datos del sitio, desinstalar la aplicación, usar navegación privada o la limpieza de espacio del navegador pueden provocar pérdida de datos. Utiliza un dispositivo de confianza. El perfil no es una contraseña. Las páginas del mismo origen pueden compartir almacenamiento aunque tengan rutas distintas.
