@@ -346,3 +346,7 @@ dialog p { font-size: .925rem }
 #status:empty { display: none }
 #status:not(:empty), #setupStatus:not(:empty) { margin: 0 0 1rem; padding: .8rem 1rem; background: white; border-left: 4px solid var(--blue) }
 #setupStatus:not(:empty) { margin-top: 1rem }
+.choice { display: flex; align-items: center; gap: .75rem; min-height: 44px }
+.choice input { flex: none; width: 1.35rem; height: 1.35rem; min-height: 0; margin: 0; accent-color: var(--deep) }
+.hint { font-size: .9rem; margin-top: .25rem }
+#offer { margin-bottom: 1rem }

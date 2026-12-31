@@ -25,6 +25,8 @@
       <p>Elige tu nombre en la hoja. Lo recordaremos como profesional habitual en este dispositivo. Podrás cambiarlo en Ajustes.</p>
       <label>Buscar profesional<input type="search" id="search" autocomplete="off" placeholder="Escribe parte del nombre"></label>
       <label>Profesionales detectados<select id="people" autocomplete="off"></select></label>
+      <label class="choice"><input id="consent" type="checkbox" autocomplete="off">Recordar mis turnos en este dispositivo</label>
+      <p class="hint">Solo se guardarán tus turnos para consultarlos sin importar el Word de nuevo. Puedes borrarlos en Ajustes. No se sincronizan entre dispositivos ni son una copia de seguridad.</p>
       <button id="begin" disabled>Empezar a usar Saniturn</button>
       <button class="secondary" id="another">Elegir otra hoja</button>
     </article>
@@ -33,7 +35,7 @@
   <header hidden>
     <a class="brand" href="#inicio"><img src="icon.png" alt="" width="40" height="40">saniturn</a>
     <label class="picker"><span>Profesional</span>
-      <select aria-label="Profesional consultado" id="name" disabled><option value="">Sin hoja activa</option></select>
+      <select aria-label="Profesional consultado" id="name" autocomplete="off" disabled><option value="">Sin hoja activa</option></select>
     </label>
   </header>
   <nav hidden aria-label="Principal">
@@ -50,6 +52,12 @@
     </div>
     <section id="inicio">
       <h1 id="greeting" tabindex="-1">Inicio</h1>
+      <article id="offer" hidden>
+        <h2>¿Quieres recordar tus turnos?</h2>
+        <p>Guarda solo tus turnos en este dispositivo para abrirlos sin volver a importar el Word. Puedes borrarlos en Ajustes. Sin sincronización entre dispositivos ni copia de seguridad.</p>
+        <button id="enable">Recordar mis turnos en este dispositivo</button>
+        <button class="secondary" id="decline">Ahora no</button>
+      </article>
       <div id="homeContent" class="columns" hidden>
         <article class="feature"><p class="eyebrow" id="todayLabel"></p><div id="upcoming"></div>
           <a class="action" href="#agenda">Ver agenda →</a>
@@ -104,7 +112,7 @@
     </section>
     <article id="empty" class="feature">
       <h2 id="emptyTitle">Tu agenda de turnos</h2>
-      <p id="emptyText">Importa tu hoja de Word y elige un profesional. El documento se procesa en este dispositivo.</p>
+      <p id="emptyText">No hay una agenda cargada. Importa tu hoja de Word en formato DOCX. El documento se procesa en este dispositivo.</p>
       <button class="action" id="start">Importar hoja de turnos</button>
     </article>
     <section id="ajustes" hidden>
@@ -112,8 +120,8 @@
       <div class="columns">
         <article>
           <h2>Hoja de turnos</h2>
-          <p>Selecciona un DOCX. La nueva hoja sustituirá a la actual.</p>
-          <label>Documento Word<input id="file" type="file" accept=".doc,.docx"></label>
+          <p>Selecciona un DOCX. Solo puede haber una hoja activa.</p>
+          <label>Documento Word<input id="file" autocomplete="off" type="file" accept=".doc,.docx"></label>
           <p id="coverage"></p>
           <a id="openAgenda" href="#agenda" hidden>Ver agenda →</a>
         </article>
@@ -134,7 +142,13 @@
           </details>
           <p id="configStatus" role="status"></p>
         </article>
-        <article><h2>Privacidad</h2><p>Solo se guardan las preferencias del perfil, los horarios y los festivos. La hoja y los turnos se pierden al recargar.</p>
+        <article><h2>Guardado local</h2>
+          <p id="storageState" role="status"></p>
+          <p>Guarda únicamente tus turnos y la cobertura para consultarlos sin importar el Word de nuevo. El navegador puede borrar estos datos. No hay sincronización entre dispositivos ni copia de seguridad.</p>
+          <button id="toggleStorage">Recordar mis turnos en este dispositivo</button>
+          <button class="secondary" id="erase">Borrar datos locales</button>
+        </article>
+        <article><h2>Privacidad</h2><p>El perfil habitual, los horarios y los festivos se recuerdan en este navegador. El Word nunca se guarda.</p>
           <p>La consulta de compañeros es temporal. Los archivos exportados pueden incluir datos personales.</p>
           <p id="offline" role="status">Modo sin conexión pendiente</p></article>
       </div>

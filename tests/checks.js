@@ -76,6 +76,7 @@
     }
   }
   try {
+    if (!baseline) await ready;
     // Synthetic holiday list, independent of the unverified shipping list.
     $('holidays').value = '2026-12-31';
     $('save').click();
@@ -396,6 +397,78 @@
       select('name', 'TEST 01');
       check('elección explícita tras ambigüedad', [current.events.length, current.events[0].day,
         state.profile.preferred], [1, '2026-04-07', 'TEST-01']);
+      check('sin persistencia al rechazar el guardado', [!!await agendaRecord('read'), $('consent').checked], [false, false]);
+      await importSample('cruce');
+      const fixedTime = new Date('2026-01-01T12:00:00Z');
+      const beforeSave = ics(current.events, fixedTime);
+      await $('toggleStorage').onclick();
+      const saved = await agendaRecord('read');
+      check('activar desde Ajustes guarda solo originales propios', [saved.owner, saved.assignments.length,
+        Object.keys(saved).sort(), Object.keys(saved.assignments[0]).sort(), JSON.stringify(saved).includes('TEST-02')],
+        ['TEST-01', 8, ['assignments','dates','excluded','notes','owner','revision'], ['day','label','mark'], false]);
+      select('name', 'TEST-02');
+      await enableStorage();
+      check('consulta temporal sin escrituras', [current.events.length, (await agendaRecord('read')).revision],
+        [2, saved.revision]);
+      await restoreAgenda();
+      navigate(false);
+      check('restaurar sin compañeros y con ICS idéntico', [state.screen, $('name').options.length,
+        current.covered.length, ics(current.events, fixedTime) === beforeSave], ['inicio', 2, 14, true]);
+      const previousSheet = current.parsed;
+      const ask = window.confirm;
+      try {
+        window.confirm = () => false;
+        await importSample('combinadas');
+        check('cancelar sustitución', [previousSheet === current.parsed, (await agendaRecord('read')).revision],
+          [true, saved.revision]);
+        window.confirm = () => true;
+        await importSample('invalido');
+        check('importación inválida conserva datos guardados', [previousSheet === current.parsed,
+          (await agendaRecord('read')).revision], [true, saved.revision]);
+        const originalOpen = openAgendaDB;
+        try {
+          openAgendaDB = () => Promise.reject(new DOMException('test', 'QuotaExceededError'));
+          await importSample('combinadas');
+          check('sin espacio mantiene la agenda y avisa', [previousSheet === current.parsed,
+            $('status').textContent.includes('espacio')], [true, true]);
+          await $('toggleStorage').onclick();
+          check('fallo de borrado mantiene el guardado', storage.revision, saved.revision);
+        } finally { openAgendaDB = originalOpen; }
+        storage.revision = 'stale';
+        await importSample('combinadas');
+        check('otra pestaña impide sobrescribir', [previousSheet === current.parsed,
+          (await agendaRecord('read')).revision, $('status').textContent.includes('recarga') ||
+          $('status').textContent.includes('Recarga')], [true, saved.revision, true]);
+        storage.revision = saved.revision;
+        await importSample('perfiles');
+        select('name', 'TEST 01');
+        check('hoja ambigua temporal', [storage.temporarySheet, $('back').hidden,
+          (await agendaRecord('read')).revision], [true, false, saved.revision]);
+        await $('back').onclick();
+        check('volver a la agenda guardada', [current.events.length, state.profile.selected], [8, 'TEST-01']);
+        await importSample('combinadas');
+        const replacement = await agendaRecord('read');
+        check('sustitución transaccional', [current.events.length, replacement.dates.length,
+          replacement.revision !== saved.revision], [2, 28, true]);
+        window.confirm = () => false;
+        await $('toggleStorage').onclick();
+        check('cancelar desactivación', (await agendaRecord('read')).revision, replacement.revision);
+        window.confirm = () => true;
+        await $('toggleStorage').onclick();
+        check('desactivar borra solo la agenda guardada', [!!await agendaRecord('read'), current.events.length,
+          initialState().profile.preferred], [false, 2, 'TEST-01']);
+        await $('forget').onclick();
+        await importSample('variantes');
+        select('people', 'TEST-01');
+        $('consent').checked = true;
+        check('marcar sin confirmar no escribe', !!await agendaRecord('read'), false);
+        await $('begin').onclick();
+        check('consentimiento inicial confirmado', (await agendaRecord('read')).owner, 'TEST-01');
+        await restoreAgenda();
+        check('conservar variantes INC-002', [current.events.length, prepareExport(current.events, 'TEST-01').conflicts], [2, 1]);
+        await $('forget').onclick();
+        check('olvidar perfil borra sus turnos', [!!await agendaRecord('read'), initialState().profile.preferred], [false, '']);
+      } finally { window.confirm = ask; }
     }
   } catch (error) {
     failures++;

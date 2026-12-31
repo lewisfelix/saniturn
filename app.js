@@ -544,6 +544,7 @@ function renderHome(now = new Date()) {
   if (next) box.append(el('h2', 'Próximo turno'), el('p', dayLabel(next.day)), shiftCard(next));
   else box.append(el('h2', 'Sin próximo turno conocido'));
   if (!state.document.parsed.dates.includes(today)) box.append(el('p', 'Hoy no está cubierto por la hoja.'));
+  else if (!active.length && !events.some(e => e.day === today)) box.append(el('p', 'Hoy no tienes turnos asignados.'));
   if (events.some(e => !e.start && e.day >= today)) box.append(el('p', 'Hay turnos pendientes de horario.'));
   summary($('homeStats'), events);
 }
@@ -642,6 +643,167 @@ $('period').onchange = () => {
   render();
 };
 
+// Un solo registro. La existencia de la agenda implica consentimiento para ese perfil.
+const storage = { revision: '', offered: false, temporarySheet: false, issue: '' };
+
+function openAgendaDB() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open('saniturn', 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('agenda');
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => resolve(request.result);
+    request.onblocked = () => {
+      request.onsuccess = () => request.result.close();
+      reject(Error('blocked'));
+    };
+  });
+}
+
+// Comprobar la revisión y sustituir dentro de la misma transacción protege otras pestañas.
+async function agendaRecord(operation, record) {
+  const db = await openAgendaDB();
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction('agenda', operation === 'read' ? 'readonly' : 'readwrite');
+      const table = tx.objectStore('agenda');
+      const request = table.get('active');
+      tx.onabort = () => reject(tx.error || Error('changed'));
+      tx.oncomplete = () => resolve(request.result);
+      request.onsuccess = () => {
+        if (operation === 'read') return;
+        if (operation !== 'erase' && (request.result?.revision || '') !== storage.revision) {
+          tx.abort();
+          return;
+        }
+        if (operation === 'save') table.put(record, 'active');
+        else table.delete('active');
+      };
+    });
+  } finally { db.close(); }
+}
+
+function storageError(error) {
+  if (error.message === 'changed') return 'La agenda local ha cambiado. Recarga antes de continuar.';
+  if (error.name === 'QuotaExceededError') return 'No hay espacio suficiente para guardar la agenda.';
+  return 'No se pudo acceder a la agenda local. Revisa el almacenamiento y los permisos del navegador.';
+}
+
+function ownRecord(parsed) {
+  const owner = state.profile.preferred;
+  const assignments = parsed.assignments.filter(a => a.name === owner)
+    .map(({ day, label, mark }) => ({ day, label, mark }));
+  if (!owner || !assignments.length || readPreferences().preferred !== owner)
+    throw Error('Confirma primero tu perfil habitual en este dispositivo.');
+  // Las notas del parser son avisos de cobertura generados por la aplicación.
+  return { owner, revision: crypto.getRandomValues(new Uint32Array(4)).join('-'),
+    assignments, dates: parsed.dates, notes: parsed.notes, excluded: parsed.excluded };
+}
+
+async function persist(parsed) {
+  const record = ownRecord(parsed);
+  try {
+    await agendaRecord('save', record);
+  } catch (error) { throw Error(storageError(error)); }
+  storage.revision = record.revision;
+  storage.issue = '';
+}
+
+async function restoreAgenda() {
+  try {
+    const record = await agendaRecord('read');
+    if (!record) {
+      if (storage.revision) {
+        storage.revision = '';
+        storage.temporarySheet = false;
+        status('La agenda guardada ya no está disponible. Importa tu hoja de nuevo.');
+      }
+      return;
+    }
+    const { owner, revision, dates, notes, excluded, assignments } = record;
+    if (!owner || owner !== state.profile.preferred || typeof revision !== 'string' || !revision || !Array.isArray(dates) || !dates.length
+        || !dates.every(d => /^\d{4}-\d{2}-\d{2}$/.test(d) && iso(date(d)) === d)
+        || !Array.isArray(notes) || !Array.isArray(assignments) || !assignments.length
+        || !assignments.every(a => dates.includes(a.day) && typeof a.label === 'string' && typeof a.mark === 'string'))
+      throw Error('invalid');
+    const parsed = { dates, notes, excluded,
+      assignments: assignments.map(({ day, label, mark }) => ({ day, label, mark, name: owner })) };
+    storage.revision = revision;
+    storage.issue = '';
+    activateSheet(parsed, [owner], owner);
+    history.replaceState(null, '', '#inicio');
+    status('Agenda recuperada. Para consultar compañeros, vuelve a importar la hoja.');
+  } catch (error) {
+    storage.issue = error.message === 'invalid'
+      ? 'La agenda guardada no es válida o no corresponde al perfil. Revisa los datos locales en Ajustes.'
+      : storageError(error);
+    status(storage.issue);
+  }
+}
+
+function updateStorage() {
+  const saved = !!storage.revision;
+  const own = state.profile.selected && state.profile.selected === state.profile.preferred && !storage.temporarySheet;
+  $('offer').hidden = !own || saved || storage.offered || !!storage.issue;
+  $('storageState').textContent = storage.issue || (saved ? 'Tus turnos están guardados en este dispositivo.'
+    : 'Guardado desactivado. Los turnos solo están disponibles durante esta sesión.');
+  $('toggleStorage').textContent = saved ? 'Desactivar y borrar turnos guardados' : 'Recordar mis turnos en este dispositivo';
+  $('toggleStorage').disabled = !saved && !own;
+}
+
+async function enableStorage() {
+  if (storage.revision || storage.temporarySheet || state.profile.selected !== state.profile.preferred) return;
+  document.body.inert = true;
+  try {
+    await persist(state.document.parsed);
+    status('Tus turnos se han guardado en este dispositivo.');
+  } catch (error) {
+    status(error.message + ' Los turnos actuales solo están en memoria.');
+  } finally {
+    document.body.inert = false;
+    updateStorage();
+    window.scrollTo(0, 0);
+  }
+}
+
+async function removeAgenda(all = false) {
+  document.body.inert = true;
+  try {
+    await agendaRecord(all ? 'erase' : 'delete');
+    storage.revision = '';
+    storage.issue = '';
+    storage.offered = true;
+    storage.temporarySheet = false;
+    updateProfile();
+    return true;
+  } catch (error) {
+    status(storageError(error) + ' No se completó el borrado.');
+    window.scrollTo(0, 0);
+    return false;
+  } finally { document.body.inert = false; }
+}
+
+$('enable').onclick = enableStorage;
+$('decline').onclick = () => { storage.offered = true; updateStorage(); };
+$('toggleStorage').onclick = async () => {
+  if (!storage.revision) return enableStorage();
+  if (!confirm('¿Desactivar el guardado y borrar los turnos guardados? Para recuperarlos tendrás que importar el Word de nuevo.')) return;
+  if (await removeAgenda()) {
+    status('Guardado desactivado. Se han borrado los turnos guardados.');
+    window.scrollTo(0, 0);
+  }
+};
+$('erase').onclick = async () => {
+  if (!confirm('¿Borrar la agenda local, el perfil, los horarios personalizados y los festivos? Tendrás que configurar Saniturn de nuevo.')) return;
+  if (!await removeAgenda(true)) return;
+  try {
+    for (const key of ['saniturn-habitual', 'turnos-name', 'turnos-config']) localStorage.removeItem(key);
+    location.reload();
+  } catch {
+    status('Agenda borrada. No se pudieron eliminar las preferencias del navegador.');
+    window.scrollTo(0, 0);
+  }
+};
+
 function updateProfile() {
   const { selected, preferred } = state.profile;
   const setup = !preferred;
@@ -649,15 +811,17 @@ function updateProfile() {
   for (const node of document.querySelectorAll('header, nav, main')) node.hidden = setup;
   $('welcome').hidden = !!state.document.parsed;
   $('identity').hidden = !state.document.parsed;
-  $('greeting').textContent = selected && selected !== preferred ? 'Turnos de ' + selected : 'Hola, ' + preferred;
-  const temporary = selected && selected !== preferred;
+  const temporary = storage.temporarySheet || (selected && selected !== preferred);
+  $('greeting').textContent = temporary ? (selected ? 'Turnos de ' + selected : 'Consulta temporal') : 'Hola, ' + preferred;
+  updateStorage();
   const available = preferred && [...$('name').options].some(o => o.value === preferred);
   $('habitual').textContent = preferred || 'Sin confirmar';
-  $('remember').disabled = !temporary;
+  $('remember').disabled = !selected || selected === preferred;
   $('forget').hidden = !preferred;
   $('temporary').hidden = !temporary;
   $('temporaryText').textContent = 'Consulta temporal · ' + selected + ' · Solo lectura';
-  $('back').hidden = !available;
+  if (!selected) $('temporaryText').textContent = 'Hoja temporal · Tu agenda guardada sigue intacta';
+  $('back').hidden = !available && !storage.temporarySheet;
   $('scope').textContent = !selected ? 'Sin selección' : temporary ? 'Consulta temporal · ' + selected : 'Mis turnos';
   $('export').disabled = !selected;
   for (const id of ['result', 'agendaContent', 'homeContent', 'openAgenda']) $(id).hidden = !selected;
@@ -677,9 +841,13 @@ function consult(name) {
   updateProfile();
 }
 
-function setPreferred(name) {
-  if (!confirm(name ? '¿Confirmas a ' + name + ' como tu profesional habitual en este dispositivo?'
-    : '¿Olvidar el profesional habitual en este dispositivo?')) return;
+async function setPreferred(name) {
+  const warning = storage.revision ? ' Se borrará la agenda guardada y se desactivará el guardado.' : '';
+  if (!confirm((name ? '¿Confirmas a ' + name + ' como tu profesional habitual en este dispositivo?'
+    : '¿Olvidar el profesional habitual en este dispositivo?') + warning)) return;
+  if (storage.revision && !await removeAgenda()) return;
+  storage.offered = false;
+  $('consent').checked = false;
   savePreferred(name);
 }
 
@@ -693,14 +861,22 @@ function savePreferred(name) {
     status('No se pudo guardar la preferencia. Solo se aplica a esta sesión.');
   }
   state.profile.preferred = name;
+  $('search').value = '';
   if (!name) filterPeople();
+  else $('people').replaceChildren();
   updateProfile();
 }
 
 $('name').onchange = () => consult($('name').value);
 $('remember').onclick = () => setPreferred(state.profile.selected);
 $('forget').onclick = () => setPreferred('');
-$('back').onclick = () => consult(state.profile.preferred);
+$('back').onclick = async () => {
+  if (!storage.temporarySheet) return consult(state.profile.preferred);
+  document.body.inert = true;
+  await restoreAgenda();
+  document.body.inert = false;
+  navigate(true);
+};
 
 function filterPeople() {
   const query = norm($('search').value);
@@ -712,21 +888,44 @@ function filterPeople() {
 
 $('search').oninput = filterPeople;
 $('people').onchange = () => { $('begin').disabled = !$('people').value; };
-$('begin').onclick = () => {
+$('begin').onclick = async () => {
   const name = $('people').value;
   if (!name) return;
+  storage.offered = true;
   savePreferred(name);
   consult(name);
+  if ($('consent').checked) await enableStorage();
   history.replaceState(null, '', '#inicio');
   navigate(true);
 };
 for (const id of ['start', 'importNew', 'importFirst', 'another'])
   $(id).onclick = () => $('file').click();
 
+function coverageText(parsed) {
+  return parsed.dates[0] + ' a ' + parsed.dates.at(-1) + ' · ' + parsed.dates.length + ' días cubiertos';
+}
+
+function activateSheet(parsed, names, selected, temporary = false) {
+  storage.temporarySheet = temporary;
+  state.document.parsed = parsed;
+  const today = madridDay();
+  state.agenda = { visibleMonth: (parsed.dates.includes(today) ? today : parsed.dates[0]).slice(0, 7), selectedDay: '' };
+  state.filters.period = 'all';
+  $('name').replaceChildren(new Option('Selecciona profesional', ''), ...names.map(n => new Option(n, n)));
+  $('name').disabled = false;
+  $('coverage').textContent = coverageText(parsed);
+  $('homeCoverage').textContent = $('coverage').textContent;
+  $('search').value = '';
+  if (!state.profile.preferred) filterPeople();
+  else $('people').replaceChildren();
+  consult(selected);
+}
+
 // Una lectura fallida no debe invalidar la hoja que sigue visible.
 $('file').onchange = async () => {
   const f = $('file').files[0];
   if (!f) return;
+  document.body.inert = true;
   $('file').disabled = true;
   try {
     if (f.size > 15000000) throw Error('Archivo demasiado grande');
@@ -742,27 +941,32 @@ $('file').onchange = async () => {
     const selected = matches.length === 1 && matches[0] === preferred ? preferred : '';
     const reason = !preferred || selected ? '' : matches.length > 1
       ? 'Hay varias coincidencias posibles. ' : 'No se encontró el habitual exacto. ';
-    state.document.parsed = parsed;
-    const today = madridDay();
-    state.agenda = { visibleMonth: (parsed.dates.includes(today) ? today : parsed.dates[0]).slice(0, 7), selectedDay: '' };
-    state.filters.period = 'all';
-    $('name').replaceChildren(new Option('Selecciona profesional', ''), ...names.map(n => new Option(n, n)));
-    $('name').disabled = false;
-    $('coverage').textContent = parsed.dates[0] + ' a ' + parsed.dates.at(-1) + ' · ' + parsed.dates.length + ' días cubiertos';
-    $('homeCoverage').textContent = $('coverage').textContent;
-    $('search').value = '';
-    if (!preferred) filterPeople();
-    else $('people').replaceChildren();
-    status((parsed.excluded ? 'Semanas excluidas por fechas sin confirmar: ' + parsed.excluded + '. ' : '')
-      + reason + (!preferred ? '' : selected ? 'Hoja cargada.' : 'Selecciona un profesional en la cabecera.'));
-    consult(selected);
-    if (!preferred) $('search').focus();
-    else window.scrollTo(0, 0);
+    const warning = parsed.excluded ? 'Semanas excluidas por fechas sin confirmar: ' + parsed.excluded + '. ' : '';
+    let message = reason + (!preferred ? '' : selected ? 'Hoja cargada.' : 'Selecciona un profesional en la cabecera.');
+    if (storage.revision) {
+      const action = selected ? 'La nueva planificación sustituirá a tu agenda guardada. ¿Continuar?'
+        : reason + '¿Consultar la hoja temporalmente sin sustituir la agenda guardada?';
+      const issues = parsed.notes.length ? 'Avisos de la hoja: ' + parsed.notes.length + '. ' : '';
+      if (!confirm(coverageText(parsed) + '\n' + warning + issues + action)) {
+        status('Importación cancelada. Se conserva la hoja anterior.');
+        return;
+      }
+      if (selected) {
+        await persist(parsed);
+        message = 'Nueva agenda guardada en este dispositivo.';
+      }
+    }
+    activateSheet(parsed, names, selected, !!storage.revision && !selected);
+    status(warning + message);
+    window.scrollTo(0, 0);
   } catch (e) {
+    window.scrollTo(0, 0);
     status(e.message + (state.document.parsed ? ' Se conserva la hoja anterior.' : ''));
   } finally {
     $('file').value = '';
     $('file').disabled = false;
+    document.body.inert = false;
+    if (!$('setup').hidden && !$('identity').hidden) $('search').focus();
   }
 };
 
@@ -861,7 +1065,7 @@ $('download').onclick = () => {
   const { selected, preferred } = state.profile;
   const { conflicts, hasPending, filename } = prepareExport(shown, selected);
   if (!filename) return;
-  if (selected !== preferred && !confirm('¿Exportar los turnos de ' + selected + '? Es una consulta temporal.')) return;
+  if ((storage.temporarySheet || selected !== preferred) && !confirm('¿Exportar los turnos de ' + selected + '? Es una consulta temporal.')) return;
   if (conflicts && !confirm('Turnos con marcas distintas: ' + conflicts
     + '. Solo se exportará la última asignación de cada turno afectado. ¿Continuar?'))
     return;
@@ -894,7 +1098,10 @@ function navigate(focus) {
   }
 }
 window.addEventListener('hashchange', () => navigate(true));
-navigate(false);
+const ready = restoreAgenda().then(() => {
+  if (!state.document.parsed && state.profile.preferred) history.replaceState(null, '', '#inicio');
+  navigate(false);
+});
 setInterval(() => {
   if (!document.hidden && state.screen === 'inicio') renderHome();
 }, 60000);
