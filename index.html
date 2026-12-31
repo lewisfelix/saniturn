@@ -1,81 +1,204 @@
 <!doctype html>
 <html lang="es">
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; worker-src 'self'">
 <meta name="theme-color" content="#007ca8">
 <link rel="manifest" href="manifest.json">
+<link rel="icon" type="image/png" href="icon.png">
 <link rel="apple-touch-icon" href="icon.png">
 <link rel="stylesheet" href="style.css">
 <title>Saniturn · Tu calendario laboral</title>
 <body>
-  <main>
-    <header>
-      <div class="brand"><img src="icon.png" alt="" width="48" height="48"><span>saniturn</span><span class="private">● Privado</span></div>
-      <div class="hero">
-        <small>ORGANIZACIÓN PERSONAL</small>
-        <h1>Tu tiempo, en orden.</h1>
-        <p>Consulta tus turnos, organiza tu mes y lleva tu calendario contigo.</p>
+  <section id="setup" hidden>
+    <div class="brand"><img src="icon.png" alt="" width="44" height="44">saniturn</div>
+    <article id="welcome">
+      <p class="step">PASO 1 DE 2</p>
+      <h1>Bienvenida a Saniturn</h1>
+      <p>Consulta tus próximos turnos, organiza el mes y exporta tu calendario desde una sola agenda.</p>
+      <button id="importFirst">Importar hoja de turnos</button>
+      <p>Usa una hoja de Word en formato DOCX. Si tienes un .doc, guárdalo como .docx en Word o LibreOffice.</p>
+      <p class="privacy">Tu hoja se procesa en este dispositivo. El documento no se guarda ni se envía a ningún servidor.</p>
+    </article>
+    <article id="identity" hidden>
+      <p class="step">PASO 2 DE 2</p>
+      <h1>¿Quién eres?</h1>
+      <p>Elige tu nombre en la hoja. Lo recordaremos como profesional habitual en este dispositivo. Podrás cambiarlo en Ajustes.</p>
+      <label>Buscar profesional<input type="search" id="search" autocomplete="off" placeholder="Escribe parte del nombre"></label>
+      <label>Profesionales detectados<select id="people" autocomplete="off"></select></label>
+      <label class="choice"><input id="consent" type="checkbox" autocomplete="off">Recordar mis turnos en este dispositivo</label>
+      <p class="hint">Solo se guardarán tus turnos, cambios y notas para consultarlos sin importar el Word de nuevo. Puedes borrarlos en Ajustes. No se sincronizan entre dispositivos ni son una copia de seguridad.</p>
+      <button id="begin" disabled>Empezar a usar Saniturn</button>
+      <button class="secondary" id="another">Elegir otra hoja</button>
+    </article>
+    <p id="setupStatus" role="status"></p>
+  </section>
+  <header hidden>
+    <div class="identity"><a class="brand" href="#inicio"><img src="icon.png" alt="" width="40" height="40">saniturn</a>
+      <span id="localState"></span>
+    </div>
+    <label class="picker"><span>Profesional</span>
+      <select aria-label="Profesional consultado" id="name" autocomplete="off" disabled><option value="">Sin hoja activa</option></select>
+    </label>
+  </header>
+  <nav hidden aria-label="Principal">
+    <a href="#inicio"><svg viewBox="0 0 24 24"><path d="M3 10 12 3l9 7v11h-6v-8H9v8H3Z"/></svg>Inicio</a>
+    <a href="#agenda"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18M8 15h2m4 0h2"/></svg>Agenda</a>
+    <a href="#estadisticas"><svg viewBox="0 0 24 24"><path d="M10 3a9 9 0 1 0 11 11H10ZM14 3v7h7a9 9 0 0 0-7-7Z"/></svg>Estadísticas</a>
+    <a href="#ajustes"><svg viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></svg>Ajustes</a>
+  </nav>
+  <main hidden>
+    <p id="status" role="status" aria-atomic="true"></p>
+    <div id="temporary" class="notice" hidden>
+      <span id="temporaryText"></span>
+      <button id="back" class="secondary">Volver a mis turnos</button>
+    </div>
+    <section id="inicio">
+      <div class="heading">
+        <h1 id="greeting" tabindex="-1">Inicio</h1>
+        <button id="importNew" class="secondary" hidden>Importar nueva hoja</button>
       </div>
-    </header>
-
-    <section class="import">
-      <div class="eyebrow">01 / IMPORTACIÓN</div>
-      <h2>Tu hoja de turnos</h2>
-      <p class="muted">Selecciona el documento Word y después el profesional.</p>
-      <label>Hoja de turnos (.docx)<input id="file" type="file" accept=".doc,.docx"></label>
-      <label>Profesional<select id="name" disabled><option value="">Carga primero un documento</option></select></label>
-      <p id="status" role="status">Selecciona un documento. No se subirá a internet.</p>
+      <article id="offer" hidden>
+        <h2>¿Quieres recordar tus turnos?</h2>
+        <p>Guarda tus turnos, cambios y notas en este dispositivo para abrirlos sin volver a importar el Word. Puedes borrarlos en Ajustes. Sin sincronización entre dispositivos ni copia de seguridad.</p>
+        <button id="enable">Recordar mis turnos en este dispositivo</button>
+        <button class="secondary" id="decline">Ahora no</button>
+      </article>
+      <div id="homeContent" class="columns" hidden>
+        <article class="feature"><p class="eyebrow" id="todayLabel"></p><div id="upcoming"></div>
+          <a class="action" href="#agenda">Ver agenda →</a>
+        </article>
+        <aside>
+          <article><h2>Resumen de planificación</h2><p id="homePeriod"></p><div id="homeStats"></div>
+            <a href="#estadisticas">Ver estadísticas →</a></article>
+          <article><h2>Hoja activa</h2><p id="homeCoverage"></p></article>
+        </aside>
+      </div>
     </section>
-
-    <details>
-      <summary>Configuración de horarios y festivos</summary>
-      <div id="rules"></div>
-      <label>Festivos de Madrid capital (AAAA-MM-DD, uno por línea)<textarea id="holidays" rows="6"></textarea></label>
-      <p>Lista inicial 2026 y enero de 2027, no verificada oficialmente: verifica los festivos oficiales y añade otros años. Sábados y domingos se detectan automáticamente.</p>
-      <button id="save">Guardar configuración</button>
-    </details>
-
-    <div id="result" hidden>
-      <section>
-        <div class="eyebrow">02 / RESUMEN</div>
-        <h2>Tu actividad</h2>
-        <label>Periodo<select id="period"></select></label>
+    <section id="agenda" hidden>
+      <div class="heading"><div><h1 tabindex="-1">Agenda</h1><p id="scope"></p></div>
+        <button id="export" disabled><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>Exportar</button>
+      </div>
+      <div id="agendaContent" hidden>
+        <div class="agenda-grid">
+          <article class="planner">
+            <div class="toolbar">
+              <h2 id="month" aria-live="polite"></h2>
+              <button id="today" class="secondary">Hoy</button>
+              <button id="prev" class="secondary" aria-label="Mes anterior"><svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></button>
+              <button id="next" class="secondary" aria-label="Mes siguiente"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
+            </div>
+            <div id="calendar" class="calendar" role="group" aria-labelledby="month"></div>
+            <div id="legend" class="legend"></div>
+          </article>
+          <aside>
+            <article id="daydetail" aria-live="polite"></article>
+            <article id="deletedPanel" hidden><details>
+              <summary id="deletedTitle"></summary><div id="deletedList"></div>
+            </details></article>
+            <article><h2>Este mes</h2><div id="monthStats"></div></article>
+          </aside>
+        </div>
+        <article class="below"><h2>Turnos del mes</h2><div id="list"></div></article>
+      </div>
+    </section>
+    <section id="estadisticas" hidden>
+      <h1 tabindex="-1">Estadísticas</h1>
+      <article id="result" hidden>
+        <div class="periodRow"><label>Periodo<select id="period"></select></label>
+          <p id="statsPeriod"></p></div>
         <div id="stats" class="stats"></div>
 
-        <details class="breakdown">
+        <details class="breakdown" open>
           <summary>Desglose de horas y turnos</summary>
           <label>Mostrar<select id="chartMode"><option value="hours">Horas</option><option value="count">Número de turnos</option></select></label>
           <div id="bars" class="chart-layout"></div>
           <h3>Por servicio</h3>
           <div id="services"></div>
         </details>
-      </section>
-
-      <section>
-        <div class="eyebrow">03 / AGENDA</div>
-        <h2>Calendario</h2>
-        <div class="nav">
-          <button id="prev" aria-label="Mes anterior">←</button>
-          <strong id="month"></strong>
-          <button id="next" aria-label="Mes siguiente">→</button>
-        </div>
-        <div id="calendar" class="calendar"></div>
-        <p id="daydetail"></p>
-        <small>Gris: fecha no cubierta por la hoja. Los turnos se imputan al día de inicio.</small>
-      </section>
-
-      <section>
-        <div class="eyebrow">04 / EXPORTACIÓN</div>
-        <h2>Revisión y exportación</h2>
         <div id="warnings" role="status"></div>
-        <div id="list"></div>
-        <button id="export" disabled>Exportar calendario .ics</button>
-        <p>Importa el archivo en tu calendario personal. Evita importar dos veces el mismo periodo.</p>
-      </section>
-    </div>
-    <footer>Saniturn · Herramienta personal no oficial, sin afiliación a Sanitas.<br>Sin analítica ni envío de documentos · <span id="offline">Modo offline pendiente</span></footer>
+      </article>
+    </section>
+    <article id="empty" class="feature">
+      <h2 id="emptyTitle">Tu agenda de turnos</h2>
+      <p id="emptyText">No hay una agenda cargada. Importa tu hoja de Word en formato DOCX. El documento se procesa en este dispositivo.</p>
+      <button class="action" id="start">Importar hoja de turnos</button>
+    </article>
+    <section id="ajustes" hidden>
+      <h1 tabindex="-1">Ajustes</h1>
+      <div class="columns">
+        <article>
+          <h2>Hoja de turnos</h2>
+          <p>Solo puede haber una hoja activa.</p>
+          <p id="coverage"></p>
+          <input id="file" hidden autocomplete="off" type="file" accept=".doc,.docx">
+          <button id="importSettings">Importar hoja DOCX</button>
+          <a id="openAgenda" href="#agenda" hidden>Ver agenda →</a>
+        </article>
+        <article>
+          <h2>Profesional habitual</h2>
+          <p id="habitual"></p>
+          <p>Para cambiar de perfil, elige otro nombre en la cabecera y confírmalo aquí.</p>
+          <button id="remember" disabled>Confirmar como habitual</button>
+          <button id="forget" class="secondary" hidden>Olvidar habitual</button>
+        </article>
+        <article><h2>Guardado local</h2>
+          <p id="storageState" role="status"></p>
+          <p>Solo se conservan tus turnos, cambios, notas y cobertura. El navegador puede borrarlos. No hay sincronización ni copia de seguridad.</p>
+          <button id="toggleStorage">Recordar mis turnos en este dispositivo</button>
+          <button class="secondary" id="erase">Borrar datos locales</button>
+        </article>
+        <div class="settingsGroup">
+          <article>
+            <details>
+              <summary>Horarios y festivos</summary>
+              <div id="rules"></div>
+              <label>Festivos de Madrid capital (AAAA-MM-DD, uno por línea)<textarea id="holidays" rows="6"></textarea></label>
+              <p>La lista inicial incluye los festivos de Madrid capital de 2026 y 2027. Revisa tu lista si la has personalizado. Añade otros años si los necesitas. Los fines de semana se detectan automáticamente.</p>
+              <button id="save">Guardar configuración</button>
+            </details>
+            <p id="configStatus" role="status"></p>
+          </article>
+          <article><h2>Privacidad</h2><p>El perfil, los horarios y los festivos se guardan en este navegador. El Word nunca se guarda.</p>
+            <p>Para volver a consultar compañeros, importa la hoja de nuevo. Los archivos ICS pueden incluir datos personales.</p>
+            <p id="offline" role="status">Modo sin conexión pendiente</p></article>
+        </div>
+      </div>
+    </section>
+    <footer>Saniturn 2.0.0 · Herramienta personal no oficial, sin afiliación a Sanitas.</footer>
   </main>
+  <dialog id="editor" aria-labelledby="editTitle">
+    <form id="shiftForm" autocomplete="off">
+      <div class="eyebrow">Agenda personal</div>
+      <h2 id="editTitle">Añadir turno</h2>
+      <label>Fecha<input id="editDay" type="date" required></label>
+      <label>Servicio<input id="editService" list="serviceOptions" required placeholder="Selecciona o escribe el servicio"></label>
+      <datalist id="serviceOptions"></datalist>
+      <label>Tipo de turno<select id="editType"></select></label>
+      <div class="editPair">
+        <label>Inicio<input id="editStart" type="time"></label>
+        <label>Fin<input id="editEnd" type="time"></label>
+      </div>
+      <p class="hint" id="duration" aria-live="polite"></p>
+      <label>Nota personal (opcional)<textarea id="editNote" rows="2" placeholder="Solo para ti. No se exporta al calendario."></textarea></label>
+      <p class="hint" id="editStorage"></p>
+      <p class="warning" id="editError" role="alert" hidden></p>
+      <div class="editPair">
+        <button type="button" class="secondary" id="cancelEdit">Cancelar</button>
+        <button id="saveEdit">Guardar</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="exportPanel" aria-labelledby="exportTitle">
+    <div class="heading"><h2 id="exportTitle">Exportar calendario</h2>
+      <button class="secondary" id="close" aria-label="Cerrar">×</button></div>
+    <p id="exportName"></p>
+    <label>Periodo<select id="exportPeriod"></select></label>
+    <p id="exportSummary" aria-live="polite"></p>
+    <div id="exportWarnings"></div>
+    <p>Archivo ICS para importar manualmente. No hay sincronización automática. Reimportarlo puede duplicar eventos. Tu calendario podría compartirlos con su proveedor.</p>
+    <button id="download">Descargar calendario</button>
+  </dialog>
   <script src="app.js"></script>
 </body>
 </html>

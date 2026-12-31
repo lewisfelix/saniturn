@@ -5,7 +5,7 @@ import datetime as dt
 import io
 import json
 from pathlib import Path
-import re
+from browser import browser
 import subprocess
 import tempfile
 from xml.etree import ElementTree as ET
@@ -86,6 +86,9 @@ def fixtures(baseline=False):
     if baseline:
         return
 
+    yield 'perfiles', word('ABRIL 2026', week('2026-04-06',
+        ('HOSPITAL TARDE', {0: A, 1: 'TEST 01'})))
+
     yield 'repetidos', word('ABRIL 2026', week('2026-04-06',
         ('HOSPITAL TARDE', {0: A + '/' + A, 1: '/'.join([A + ' (P)'] * 3)})))
     yield 'variantes', word('ABRIL 2026', week('2026-04-27',
@@ -139,17 +142,13 @@ def main():
         checks = Path(__file__).with_name('checks.js').read_text()
         (folder / 'checks.js').write_text('const baseline=' + json.dumps(args.baseline)
                                           + ', samples=' + json.dumps(files) + ';\n' + checks)
-        result = subprocess.run([args.chrome, '--headless', '--no-first-run', '--no-default-browser-check',
-            '--disable-background-networking', '--disable-sync', '--disable-extensions',
-            '--host-resolver-rules=MAP * ~NOTFOUND', '--user-data-dir=' + str(folder / 'profile'),
-            '--virtual-time-budget=15000', '--dump-dom', page.as_uri()],
-            text=True, capture_output=True, timeout=120)
-        match = re.search(r'<pre id="report">([^<]*)</pre>', result.stdout)
-        if result.returncode or not match:
-            raise SystemExit(f'Chrome {result.returncode}: no se obtuvo informe')
+        with browser(args.chrome, folder / 'profile') as tab:
+            tab.send('Page.navigate', url=page.as_uri())
+            tab.wait("document.getElementById('report') !== null")
+            report = tab.evaluate("document.getElementById('report').textContent")
         print('v1.3' if args.baseline else 'Workspace', len(files), 'DOCX')
-        print(match[1])
-        if not match[1].endswith('OK'):
+        print(report)
+        if not report.endswith('OK'):
             raise SystemExit(1)
 
 
