@@ -18,13 +18,13 @@ class Assets(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
-        name = self.path.removeprefix('/demo/') or 'index.html'
-        if not self.path.startswith('/demo/') or name not in ASSETS:
+        name = self.path.removeprefix('/saniturn/') or 'index.html'
+        if not self.path.startswith('/saniturn/') or name not in ASSETS:
             self.send_error(404)
             return
         data = (ROOT / name).read_bytes()
         if self.updated and name == 'sw.js':
-            data = data.replace(b'2.0.0-rc.1', b'test-update', 1)
+            data = data.replace(b'2.0.0', b'test-update', 1)
         self.send_response(200)
         self.send_header('Content-Type', mimetypes.guess_type(name)[0])
         self.send_header('Cache-Control', 'no-store')
@@ -48,6 +48,18 @@ def test(profile, url):
     with browser(CHROME, profile) as tab:
         tab.send('Page.navigate', url=url)
         tab.wait("typeof ready !== 'undefined' && !$('setup').hidden && !!navigator.serviceWorker.controller")
+        # Simulate the existing installations on the same origin before the production starts.
+        tab.evaluate("""localStorage.setItem('saniturn-rc:profile', 'TEST-RC');
+            localStorage.setItem('saniturn-rc:settings', '{"holidays":"2027-02-11"}');
+            localStorage.setItem('turnos-name', 'TEST-OLD');
+            localStorage.setItem('turnos-config', '{"holidays":"2026-02-11"}');
+            localStorage.setItem('saniturn-habitual', 'TEST-STABLE');
+            window.oldSetup = true""")
+        tab.send('Page.reload')
+        tab.wait("!window.oldSetup && typeof ready !== 'undefined' && !$('setup').hidden")
+        check('production ignores stable preferences', """!state.profile.preferred && state.settings.holidays === initialHolidays
+            && storageKeys.database === 'saniturn-v2'""")
+        tab.evaluate("$('save').click()")
         def load_docx():
             tab.evaluate("""(async () => {
               const transfer = new DataTransfer();
@@ -71,6 +83,8 @@ def test(profile, url):
         check('existing profile requires consent', "agendaRecord('read').then(r => !r && !$('offer').hidden)")
         tab.evaluate("window.beforeReload = true; $('enable').onclick()")
         check('confirmed saving', '!!storage.revision')
+        check('only production database created', "indexedDB.databases().then(dbs => dbs.length === 1 && dbs[0].name === 'saniturn-v2')")
+        check('stable selection preserved after saving', "localStorage.getItem('turnos-name') === 'TEST-OLD'")
         tab.send('Page.reload')
         tab.wait('!window.beforeReload')
         opened()
@@ -109,7 +123,7 @@ def test(profile, url):
         tab.evaluate("caches.open('saniturn-shell:other:1').then(() => true)")
         Assets.updated = True
         tab.evaluate("navigator.serviceWorker.ready.then(r => r.update()).then(() => true)")
-        tab.wait("caches.keys().then(keys => keys.some(k => k.endsWith(':test-update')) && !keys.some(k => k.endsWith(':2.0.0-rc.1')))")
+        tab.wait("caches.keys().then(keys => keys.some(k => k.endsWith(':test-update')) && !keys.some(k => k.endsWith(':2.0.0')))")
         check('preserve other cache', "caches.has('saniturn-shell:other:1')")
         check('cache update preserves agenda', "agendaRecord('read').then(r => r.revision === storage.revision)")
 
@@ -128,13 +142,18 @@ def test(profile, url):
         tab.evaluate("window.confirm = () => true; $('erase').click()")
         tab.wait("typeof ready !== 'undefined' && !$('setup').hidden && !$('welcome').hidden")
         check('erase personal data', """agendaRecord('read').then(r => !r && !state.document.parsed
-          && ['turnos-name','saniturn-habitual','turnos-config'].every(k => !localStorage.getItem(k)))""")
+          && ['saniturn-v2:profile','saniturn-v2:settings'].every(k => !localStorage.getItem(k)))""")
 
+        check('stable preferences preserved after production erase', """localStorage.getItem('turnos-name') === 'TEST-OLD'
+            && localStorage.getItem('turnos-config') === '{"holidays":"2026-02-11"}'
+            && localStorage.getItem('saniturn-rc:profile') === 'TEST-RC'
+            && localStorage.getItem('saniturn-rc:settings') === '{"holidays":"2027-02-11"}'
+            && localStorage.getItem('saniturn-habitual') === 'TEST-STABLE'""")
 
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory(prefix='saniturn-reopen-') as tmp, ThreadingHTTPServer(('127.0.0.1', 0), Assets) as server:
         Thread(target=server.serve_forever, daemon=True).start()
         try:
-            test(Path(tmp), f'http://127.0.0.1:{server.server_port}/demo/')
+            test(Path(tmp), f'http://127.0.0.1:{server.server_port}/saniturn/')
         finally:
             server.shutdown()

@@ -96,10 +96,10 @@
         'TEST-01', defaults, initialHolidays);
       check('aviso solo para calendario incompleto', [eventWarnings(item, [], initialHolidays),
         eventWarnings(item, [], previousHolidays)], [[], ['Revisa festivos del año 2027']]);
-      localStorage.setItem('turnos-config', JSON.stringify({holidays: previousHolidays}));
+      localStorage.setItem(storageKeys.settings, JSON.stringify({holidays: previousHolidays}));
       check('actualizar lista antigua intacta', readPreferences().settings.holidays, initialHolidays);
       const custom = previousHolidays + '\n2027-02-11';
-      localStorage.setItem('turnos-config', JSON.stringify({holidays: custom}));
+      localStorage.setItem(storageKeys.settings, JSON.stringify({holidays: custom}));
       check('respetar lista personalizada', readPreferences().settings.holidays, custom);
     }
     // Synthetic holiday list for the original regression cases.

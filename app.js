@@ -30,12 +30,19 @@ const holidays2027 = '2027-01-01 2027-01-06 2027-03-19 2027-03-25 2027-03-26 202
 const previousHolidays = (holidays2026 + ' 2027-01-01 2027-01-06').replaceAll(' ', '\n');
 const initialHolidays = (holidays2026 + ' ' + holidays2027).replaceAll(' ', '\n');
 
+// Claves de producción separadas de las versiones anteriores y de la candidata.
+const storageKeys = {
+  settings: 'saniturn-v2:settings',
+  profile: 'saniturn-v2:profile',
+  database: 'saniturn-v2'
+};
+
 // Solo se recupera una preferencia confirmada explícitamente.
 function readPreferences() {
   const settings = { rules: structuredClone(defaults), holidays: initialHolidays };
   let preferred = '';
   try {
-    const saved = JSON.parse(localStorage.getItem('turnos-config') || 'null');
+    const saved = JSON.parse(localStorage.getItem(storageKeys.settings) || 'null');
     if (saved) {
       settings.rules = { ...settings.rules, ...saved.rules };
       // Actualizar únicamente la lista anterior intacta, sin escribir preferencias al abrir.
@@ -44,7 +51,7 @@ function readPreferences() {
     }
   } catch { }
   try {
-    preferred = localStorage.getItem('saniturn-habitual') || '';
+    preferred = localStorage.getItem(storageKeys.profile) || '';
   } catch { }
   return { settings, preferred };
 }
@@ -113,7 +120,7 @@ $('save').onclick = () => {
   }
   state.settings.holidays = $('holidays').value;
   try {
-    localStorage.setItem('turnos-config', JSON.stringify(state.settings));
+    localStorage.setItem(storageKeys.settings, JSON.stringify(state.settings));
     $('configStatus').textContent = '';
     status('Configuración guardada en este dispositivo.', true);
   } catch {
@@ -929,7 +936,7 @@ const storage = { revision: '', offered: false, temporarySheet: false, issue: ''
 
 function openAgendaDB() {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('saniturn', 1);
+    const request = indexedDB.open(storageKeys.database, 1);
     request.onupgradeneeded = () => request.result.createObjectStore('agenda');
     request.onerror = () => reject(request.error);
     request.onsuccess = () => resolve(request.result);
@@ -1091,7 +1098,7 @@ $('erase').onclick = async () => {
   if (!confirm('¿Borrar la agenda local, el perfil, los horarios personalizados y los festivos? Tendrás que configurar Saniturn de nuevo.' + lossWarning())) return;
   if (!await removeAgenda(true)) return;
   try {
-    for (const key of ['saniturn-habitual', 'turnos-name', 'turnos-config']) localStorage.removeItem(key);
+    for (const key of [storageKeys.profile, storageKeys.settings]) localStorage.removeItem(key);
     location.reload();
   } catch {
     status('Agenda borrada. No se pudieron eliminar las preferencias del navegador.');
@@ -1154,9 +1161,8 @@ async function setPreferred(name) {
 
 function savePreferred(name) {
   try {
-    if (name) localStorage.setItem('saniturn-habitual', name);
-    else localStorage.removeItem('saniturn-habitual');
-    localStorage.removeItem('turnos-name');
+    if (name) localStorage.setItem(storageKeys.profile, name);
+    else localStorage.removeItem(storageKeys.profile);
     status(name ? 'Profesional habitual guardado.' : 'Preferencia eliminada.', true);
   } catch {
     status('No se pudo guardar la preferencia. Solo se aplica a esta sesión.');

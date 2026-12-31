@@ -1,6 +1,8 @@
-# Saniturn 2.0.0-rc.1
+# Saniturn 2.0.0
 
-Saniturn es una aplicación web personal para consultar y organizar turnos sanitarios. Es una herramienta no oficial, sin afiliación a Sanitas. Esta versión es candidata a publicación. Comprueba las fechas y los horarios con la planificación de tu centro.
+[Abrir Saniturn](https://lewisfelix.github.io/saniturn/)
+
+Saniturn es una aplicación web personal para consultar y organizar turnos sanitarios. Es una herramienta no oficial, sin afiliación a Sanitas. Comprueba las fechas y los horarios con la planificación de tu centro.
 
 ## Instalación
 
@@ -33,7 +35,7 @@ El [calendario laboral de la Comunidad de Madrid](https://www.comunidad.madrid/e
 
 El [Ayuntamiento de Madrid](https://diario.madrid.es/blog/2026/10/10/calendario-laboral-2027-todos-los-dias-festivos-en-la-ciudad-de-madrid/) añade el 15 de mayo (San Isidro) y el 9 de noviembre (Almudena). San Isidro se mantiene en sábado.
 
-Si la lista guardada coincide exactamente con la lista inicial anterior, Saniturn aplica la nueva al abrir. Las listas personalizadas se conservan. Comprueba en Ajustes si necesitas completar la tuya.
+La versión 2.0 utiliza almacenamiento propio. Si usabas la versión anterior o la candidata, importa tu hoja y revisa los horarios y festivos personalizados en Ajustes. Los cambios de la candidata no se transfieren automáticamente.
 
 ## Exportación de calendario
 
