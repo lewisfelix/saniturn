@@ -468,6 +468,134 @@
         check('conservar variantes INC-002', [current.events.length, prepareExport(current.events, 'TEST-01').conflicts], [2, 1]);
         await $('forget').onclick();
         check('olvidar perfil borra sus turnos', [!!await agendaRecord('read'), initialState().profile.preferred], [false, '']);
+        await importSample('cruce');
+        select('people', 'TEST-01');
+        $('consent').checked = false;
+        await $('begin').onclick();
+        history.replaceState(null, '', '#agenda');
+        navigate(false);
+        const submit = () => $('shiftForm').onsubmit({ preventDefault() {} });
+        const byId = id => current.events.find(e => e.id === id);
+        const day = '2027-02-01';
+        selectDay(day);
+        $('daydetail').querySelector('button').click();
+        check('alta inicial en día seleccionado', [$('editor').open, $('editDay').value,
+          $('editStorage').textContent.includes('sesión')], [true, day, true]);
+        $('editService').value = 'Servicio sin horario';
+        $('editService').onchange();
+        await submit();
+        check('sin inventar horas', [$('editStart').value, $('editEnd').value, $('editError').hidden,
+          current.events.length], ['', '', false, 8]);
+        check('fechas y duración inválidas', [manualTiming('2027-02-29','09:00','12:00'),
+          manualTiming(day,'09:00','09:00'), manualTiming(day,'24:00','00:01')], [null, null, null]);
+        $('editService').value = 'CIP-HOSPIT NOCHE';
+        $('editService').onchange();
+        check('sugerencia nocturna según reglas editadas', [$('editStart').value, $('editEnd').value], ['22:00','08:00']);
+        $('editDay').value = '2027-02-05';
+        $('editDay').onchange();
+        check('sugerencia de fin en sábado', [$('editEnd').value, $('duration').textContent.includes('día siguiente')], ['09:00', true]);
+        $('editNote').value = 'Prueba privada';
+        await submit();
+        const manual = current.events.at(-1);
+        check('alta fuera de cobertura', [manual.origin, manual.hours, manual.endDay, current.covered.length,
+          $('monthStats').textContent.includes('11 h'), $('daydetail').textContent.includes('No cubierto'),
+          metrics()[0], !!await agendaRecord('read')], ['Añadido', 11, '2027-02-06', 14, true, true, '9', false]);
+        select('period', '2027-02');
+        $('export').click();
+        check('periodo manual y exportación sin notas', [current.shown.length, exportItems().length,
+          ics(exportItems()).includes(manual.id), ics(exportItems()).includes('Prueba privada')], [1,1,true,false]);
+        $('close').click();
+        select('period', 'all');
+        openEditor(manual);
+        $('editDay').value = '2026-12-31';
+        $('editStart').value = '23:30';
+        $('editEnd').value = '07:00';
+        $('editNote').value = 'Segunda nota';
+        await submit();
+        check('alta movida con mismo UID y nota nueva', [byId(manual.id).endDay, byId(manual.id).hours,
+          $('daydetail').textContent.includes('Segunda nota')], ['2027-01-01',7.5,true]);
+        renderHome(new Date('2027-01-01T02:00:00Z'));
+        check('Inicio incluye alta en curso', $('upcoming').textContent.includes('23:30'), true);
+        select('name','TEST-02');
+        openEditor(current.events[0]);
+        await deleteShift(current.events[0]);
+        check('compañero de solo lectura y sin notas', [$('editor').open, !!$('daydetail').querySelector('button'),
+          $('daydetail').textContent.includes('Segunda nota'), current.events.length, changeCount()], [false,false,false,2,1]);
+        select('name','TEST-01');
+        window.confirm = () => false;
+        await deleteShift(byId(manual.id));
+        check('cancelar eliminación', !!byId(manual.id), true);
+        window.confirm = () => true;
+        await deleteShift(byId(manual.id));
+        check('eliminación definitiva de alta y nota', [changeCount(), current.events.length,
+          ics(current.events).includes(manual.id)], [0,8,false]);
+        const original = current.events.find(e => e.day === '2026-12-30');
+        openEditor(original);
+        $('editDay').value = '2026-12-28';
+        $('editService').value = 'Servicio de prueba';
+        $('editType').value = 'Tarde';
+        $('editStart').value = '09:00';
+        $('editEnd').value = '16:00';
+        $('editNote').value = 'Nota original';
+        let prompt = '';
+        window.confirm = text => { prompt = text; return false; };
+        await submit();
+        check('advertir solapamiento y cancelar', [prompt.includes('solapamiento'), $('editor').open,
+          byId(original.id).day], [true,true,original.day]);
+        window.confirm = () => true;
+        await submit();
+        check('modificar original con UID estable', [byId(original.id).type, byId(original.id).label,
+          byId(original.id).hours, state.schedule.originals.find(e => e.id === original.id).day,
+          unfold(ics(current.events)).includes(encodeURIComponent(original.id))],
+          ['Tarde','Servicio de prueba',7,original.day,true]);
+        window.confirm = text => { prompt = text; return false; };
+        await importSample('combinadas');
+        check('proteger cambios en memoria', [prompt.includes('1 turno'), byId(original.id).day], [true,'2026-12-28']);
+        await enableStorage();
+        await restoreAgenda();
+        check('recuperar edición y nota', [byId(original.id).day, state.changes.notes[original.id]], ['2026-12-28','Nota original']);
+        await $('forget').onclick();
+        check('cancelar olvido con ediciones', [prompt.includes('1 turno'), state.profile.preferred], [true,'TEST-01']);
+        window.confirm = () => true;
+        await restoreShift(original.id);
+        check('restaurar edición', [byId(original.id).day, changeCount()], [original.day,0]);
+        await deleteShift(byId(original.id));
+        check('eliminar importado de agenda y exportación', [metrics()[0], !!byId(original.id),
+          unfold(ics(current.events)).includes(encodeURIComponent(original.id)), $('deletedPanel').hidden],
+          ['7',false,false,false]);
+        await restoreAgenda();
+        check('eliminación persistida', [current.events.length, state.changes.removed[0]], [7,original.id]);
+        await restoreShift(original.id);
+        check('restaurar eliminado', [byId(original.id).day, $('deletedPanel').hidden], [original.day,true]);
+        openEditor(byId(original.id));
+        $('editNote').value = 'No guardar';
+        try {
+          openAgendaDB = () => Promise.reject(new DOMException('test', 'QuotaExceededError'));
+          await submit();
+          check('error de escritura conserva original y formulario', [changeCount(), $('editor').open,
+            $('editError').textContent.includes('espacio')], [0,true,true]);
+        } finally { openAgendaDB = originalOpen; }
+        await submit();
+        window.confirm = text => { prompt = text; return false; };
+        await importSample('combinadas');
+        check('cancelar sustitución conserva cambios persistidos', [prompt.includes('1 turno'),
+          (await agendaRecord('read')).changes.notes[original.id]], [true,'No guardar']);
+        window.confirm = () => true;
+        await importSample('combinadas');
+        check('sustituir descarta cambios confirmados', [changeCount(), !!(await agendaRecord('read')).changes,
+          current.events.length], [0,false,2]);
+        selectDay('2027-02-10');
+        openEditor();
+        $('editService').value = 'Consulta de prueba';
+        $('editStart').value = '12:00';
+        $('editEnd').value = '15:00';
+        await submit();
+        await importSample('perfiles');
+        select('name','TEST-01');
+        check('hoja temporal aísla altas propias', [canEdit(), current.events.some(e => e.origin)], [false,false]);
+        await $('toggleStorage').onclick();
+        check('desactivar en hoja temporal no traslada las altas', [changeCount(), current.events.some(e => e.origin),
+          !!await agendaRecord('read')], [0,false,false]);
       } finally { window.confirm = ask; }
     }
   } catch (error) {

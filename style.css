@@ -350,3 +350,19 @@ dialog p { font-size: .925rem }
 .choice input { flex: none; width: 1.35rem; height: 1.35rem; min-height: 0; margin: 0; accent-color: var(--deep) }
 .hint { font-size: .9rem; margin-top: .25rem }
 #offer { margin-bottom: 1rem }
+
+#editor { width: min(30rem, 94vw); padding: clamp(1rem, 4vw, 1.65rem) }
+#editTitle { margin-top: .35rem; font-size: 1.55rem }
+#editor label { min-width: 0 }
+#editor input, #editor select { min-height: 46px }
+#editor textarea { resize: vertical }
+.editPair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem }
+.editPair:last-child { margin-top: 1rem }
+#duration { color: var(--deep); font-weight: 650 }
+#daydetail > button { width: 100% }
+.shiftActions { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .6rem }
+.shiftActions button, #deletedList button { font-size: .9rem; padding: .45rem .65rem }
+.shiftActions .remove { color: #983b43 }
+.shift .origin { color: var(--deep); font-weight: 650 }
+.personal { background: #e6faf6; border-radius: .6rem; padding: .55rem; white-space: pre-wrap; color: var(--ink) }
+#deletedList button { margin: .4rem 0 }

@@ -88,6 +88,24 @@ def test(profile, url):
         tab.evaluate("location.hash='estadisticas'")
         tab.wait("state.screen === 'estadisticas'")
         check('statistics', "$('stats').querySelector('strong').textContent === '8'")
+        check('phase 3 layout without changes', "agendaRecord('read').then(r => !('changes' in r))")
+        tab.evaluate("""(async () => {
+          window.confirm = () => true;
+          const original = state.schedule.events.find(e => e.day === '2026-12-30');
+          openEditor(original);
+          $('editNote').value = 'Nota sintética';
+          $('editEnd').value = '07:45';
+          await $('shiftForm').onsubmit({preventDefault() {}});
+          await deleteShift(state.schedule.events.find(e => e.day === '2026-12-29'));
+          selectDay('2027-01-08');
+          openEditor();
+          $('editService').value = 'CONSULTA MAÑANA';
+          $('editService').onchange();
+          $('saveEdit').click();
+        })()""")
+        tab.wait("!$('editor').open")
+        manual_id = tab.evaluate("Object.keys(state.changes.added)[0]")
+        check('changes persisted', "agendaRecord('read').then(r => changeCount(r.changes) === 3)")
         Assets.updated = True
         tab.evaluate("navigator.serviceWorker.ready.then(r => r.update()).then(() => true)")
         tab.wait("caches.keys().then(keys => keys.length === 1 && keys[0].startsWith('mis-turnos-test-'))")
@@ -99,6 +117,12 @@ def test(profile, url):
         tab.send('Page.navigate', url=url)
         opened()
         check('new Chrome process offline', '!navigator.onLine && !!navigator.serviceWorker.controller')
+        check('restored manual UID', "Object.keys(state.changes.added)[0] === '%s'" % manual_id)
+        check('restored edit and note', """state.schedule.events.some(e => e.day === '2026-12-30'
+          && e.end === '07:45' && state.changes.notes[e.id] === 'Nota sintética')""")
+        check('restored deletion', "!state.schedule.events.some(e => e.day === '2026-12-29')")
+        check('restored export', """ics(state.schedule.events).includes('%s')
+          && !ics(state.schedule.events).includes('Nota sintética')""" % manual_id)
         tab.evaluate("window.confirm = () => true; $('erase').click()")
         tab.wait("typeof ready !== 'undefined' && !$('setup').hidden && !$('welcome').hidden")
         check('erase personal data', """agendaRecord('read').then(r => !r && !state.document.parsed

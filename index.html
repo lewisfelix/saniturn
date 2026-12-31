@@ -26,7 +26,7 @@
       <label>Buscar profesional<input type="search" id="search" autocomplete="off" placeholder="Escribe parte del nombre"></label>
       <label>Profesionales detectados<select id="people" autocomplete="off"></select></label>
       <label class="choice"><input id="consent" type="checkbox" autocomplete="off">Recordar mis turnos en este dispositivo</label>
-      <p class="hint">Solo se guardarán tus turnos para consultarlos sin importar el Word de nuevo. Puedes borrarlos en Ajustes. No se sincronizan entre dispositivos ni son una copia de seguridad.</p>
+      <p class="hint">Solo se guardarán tus turnos, cambios y notas para consultarlos sin importar el Word de nuevo. Puedes borrarlos en Ajustes. No se sincronizan entre dispositivos ni son una copia de seguridad.</p>
       <button id="begin" disabled>Empezar a usar Saniturn</button>
       <button class="secondary" id="another">Elegir otra hoja</button>
     </article>
@@ -54,7 +54,7 @@
       <h1 id="greeting" tabindex="-1">Inicio</h1>
       <article id="offer" hidden>
         <h2>¿Quieres recordar tus turnos?</h2>
-        <p>Guarda solo tus turnos en este dispositivo para abrirlos sin volver a importar el Word. Puedes borrarlos en Ajustes. Sin sincronización entre dispositivos ni copia de seguridad.</p>
+        <p>Guarda tus turnos, cambios y notas en este dispositivo para abrirlos sin volver a importar el Word. Puedes borrarlos en Ajustes. Sin sincronización entre dispositivos ni copia de seguridad.</p>
         <button id="enable">Recordar mis turnos en este dispositivo</button>
         <button class="secondary" id="decline">Ahora no</button>
       </article>
@@ -88,6 +88,9 @@
           </article>
           <aside>
             <article id="daydetail" aria-live="polite"></article>
+            <article id="deletedPanel" hidden><details>
+              <summary id="deletedTitle"></summary><div id="deletedList"></div>
+            </details></article>
             <article><h2>Este mes</h2><div id="monthStats"></div></article>
           </aside>
         </div>
@@ -144,7 +147,7 @@
         </article>
         <article><h2>Guardado local</h2>
           <p id="storageState" role="status"></p>
-          <p>Guarda únicamente tus turnos y la cobertura para consultarlos sin importar el Word de nuevo. El navegador puede borrar estos datos. No hay sincronización entre dispositivos ni copia de seguridad.</p>
+          <p>Guarda tus turnos, cambios, notas y cobertura para consultarlos sin importar el Word de nuevo. El navegador puede borrar estos datos. No hay sincronización entre dispositivos ni copia de seguridad.</p>
           <button id="toggleStorage">Recordar mis turnos en este dispositivo</button>
           <button class="secondary" id="erase">Borrar datos locales</button>
         </article>
@@ -155,6 +158,28 @@
     </section>
     <footer>Saniturn · Herramienta personal no oficial, sin afiliación a Sanitas.</footer>
   </main>
+  <dialog id="editor" aria-labelledby="editTitle">
+    <form id="shiftForm" autocomplete="off">
+      <div class="eyebrow">Agenda personal</div>
+      <h2 id="editTitle">Añadir turno</h2>
+      <label>Fecha<input id="editDay" type="date" required></label>
+      <label>Servicio<input id="editService" list="serviceOptions" required placeholder="Selecciona o escribe el servicio"></label>
+      <datalist id="serviceOptions"></datalist>
+      <label>Tipo de turno<select id="editType"></select></label>
+      <div class="editPair">
+        <label>Inicio<input id="editStart" type="time"></label>
+        <label>Fin<input id="editEnd" type="time"></label>
+      </div>
+      <p class="hint" id="duration" aria-live="polite"></p>
+      <label>Nota personal (opcional)<textarea id="editNote" rows="2" placeholder="Solo para ti. No se exporta al calendario."></textarea></label>
+      <p class="hint" id="editStorage"></p>
+      <p class="warning" id="editError" role="alert" hidden></p>
+      <div class="editPair">
+        <button type="button" class="secondary" id="cancelEdit">Cancelar</button>
+        <button id="saveEdit">Guardar</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="exportPanel" aria-labelledby="exportTitle">
     <div class="heading"><h2 id="exportTitle">Exportar calendario</h2>
       <button class="secondary" id="close" aria-label="Cerrar">×</button></div>

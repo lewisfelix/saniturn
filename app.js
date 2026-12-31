@@ -52,7 +52,8 @@ function initialState() {
     screen: 'inicio',
     document: { parsed: null },
     profile: { preferred, selected: '' },
-    schedule: { events: [] },
+    schedule: { originals: [], events: [] },
+    changes: emptyChanges(),
     filters: { period: 'all', chartMode: 'hours' },
     agenda: { visibleMonth: '', selectedDay: '' },
     settings
@@ -280,21 +281,30 @@ function groupAssignments(assignments, professional) {
   return [...groups.values()];
 }
 
+function assignmentType(a) {
+  return a.mark === 'R' ? 'Refuerzo'
+    : a.label.includes('NOCHE') ? 'Noche'
+    : a.label.includes('TARDE') ? 'Tarde'
+    : a.label.includes('MANANA') || a.label === 'PLANTA NEO' ? 'Mañana'
+    : 'Sin clasificar';
+}
+
 function scheduleEvent(a, rules, holidaySet) {
   let key = a.mark === 'R' ? 'REFUERZO R' : a.label;
   const tomorrow = add(a.day, 1);
   const weekend = [0, 6].includes(date(tomorrow).getUTCDay());
   if (key === 'CIP-HOSPIT NOCHE' && (weekend || holidaySet.has(tomorrow))) key = 'NOCHE FESTIVA';
   const h = rules[key];
-  const type = a.mark === 'R' ? 'Refuerzo'
-    : a.label.includes('NOCHE') ? 'Noche'
-    : a.label.includes('TARDE') ? 'Tarde'
-    : a.label.includes('MANANA') || a.label === 'PLANTA NEO' ? 'Mañana'
-    : 'Sin clasificar';
-  const start = h?.[0], end = h?.[1], endDay = start && end <= start ? tomorrow : a.day;
+  const type = assignmentType(a);
+  const start = h?.[0], end = h?.[1];
+  return { ...a, type, start, end, ...shiftTiming(a.day, start, end) };
+}
+
+function shiftTiming(day, start, end) {
+  const endDay = start && end <= start ? add(day, 1) : day;
   // Duración nominal de reloj, independiente de los cambios de hora en Madrid.
-  const hours = h ? (+new Date(endDay + 'T' + end + 'Z') - +new Date(a.day + 'T' + start + 'Z')) / 3600000 : null;
-  return { ...a, type, start, end, endDay, hours };
+  const hours = start ? (+new Date(endDay + 'T' + end + 'Z') - +new Date(day + 'T' + start + 'Z')) / 3600000 : null;
+  return { endDay, hours };
 }
 
 function buildEvents(assignments, professional, rules, holidays) {
@@ -388,16 +398,71 @@ function eventWarnings(items, notes, holidays) {
 // Un único selector gobierna todas las vistas. Las consultas no escriben preferencias.
 function fillPeriods(select, period) {
   const dates = state.document.parsed.dates;
-  const months = [...new Set(dates.map(d => d.slice(0, 7)))];
+  const months = [...new Set([...dates, ...state.schedule.events.map(e => e.day)].map(d => d.slice(0, 7)))].sort();
   select.replaceChildren(new Option('Toda la hoja', 'all'),
     ...months.map(m => new Option(monthLabel(m), m)));
   select.value = months.includes(period) ? period : 'all';
 }
 
+function emptyChanges() {
+  return { edited: {}, added: {}, removed: [], notes: {} };
+}
+
+function canEdit() {
+  return !!state.profile.selected && state.profile.selected === state.profile.preferred && !storage.temporarySheet;
+}
+
+function changeCount(changes = state.changes) {
+  return new Set([...Object.keys(changes.edited), ...Object.keys(changes.added),
+    ...changes.removed, ...Object.keys(changes.notes)]).size;
+}
+
+function lossWarning() {
+  const count = changeCount();
+  return count ? ' Se perderán los cambios personales de ' + count + (count === 1 ? ' turno.' : ' turnos.') : '';
+}
+
+function validDay(day) {
+  return /^[1-9]\d{3}-\d{2}-\d{2}$/.test(day) && Number.isFinite(+date(day)) && iso(date(day)) === day;
+}
+
+function manualTiming(day, start, end) {
+  const time = /^([01]\d|2[0-3]):[0-5]\d$/;
+  if (!validDay(day) || !time.test(start) || !time.test(end) || start === end) return null;
+  const timing = shiftTiming(day, start, end);
+  return validDay(timing.endDay) ? timing : null;
+}
+
+function validChanges(changes, originals) {
+  const { edited, added, removed, notes } = changes;
+  const ids = new Set(originals.map(e => e.id));
+  const valid = e => e && typeof e.label === 'string' && e.label.trim() && types.includes(e.type)
+    && manualTiming(e.day, e.start, e.end);
+  return Array.isArray(removed) && removed.every(id => ids.has(id))
+    && Object.entries(edited).every(([id, e]) => ids.has(id) && valid(e))
+    && Object.entries(added).every(([id, e]) => /^manual-[0-9-]+$/.test(id) && valid(e))
+    && Object.entries(notes).every(([id, note]) => (ids.has(id) || Object.hasOwn(added, id)) && typeof note === 'string');
+}
+
+// El ID importado permanece ligado al original aunque cambie la fecha o el servicio.
+function effectiveEvents(originals, changes) {
+  const items = originals.filter(e => !changes.removed.includes(e.id)).map(e => {
+    const edit = changes.edited[e.id];
+    if (!edit) return e;
+    return { ...e, ...edit, id: e.id, ...manualTiming(edit.day, edit.start, edit.end),
+      mark: edit.type === 'Refuerzo' ? 'R' : e.mark === 'R' ? '' : e.mark, origin: 'Modificado' };
+  });
+  for (const [id, e] of Object.entries(changes.added))
+    items.push({ ...e, id, ...manualTiming(e.day, e.start, e.end), mark: '', marks: new Map(), origin: 'Añadido' });
+  return items.sort((a, b) => (a.day + (a.start || '')).localeCompare(b.day + (b.start || '')));
+}
+
 function calculate() {
   const { assignments } = state.document.parsed;
   const { rules, holidays } = state.settings;
-  state.schedule.events = buildEvents(assignments, state.profile.selected, rules, holidays);
+  const originals = buildEvents(assignments, state.profile.selected, rules, holidays);
+  state.schedule.originals = originals;
+  state.schedule.events = canEdit() ? effectiveEvents(originals, state.changes) : originals;
   fillPeriods($('period'), state.filters.period);
   state.filters.period = $('period').value;
   render();
@@ -520,6 +585,7 @@ function shiftCard(e) {
   const card = el('div', undefined, 'shift tone' + typeIndex(e));
   card.append(el('span', e.type, 'badge'), el('h3', service(e)), el('strong', timeRange(e)));
   if (e.start) card.append(el('small', fmt(e.hours) + ' h' + (e.endDay !== e.day ? ' · Termina al día siguiente' : '')));
+  if (e.origin) card.append(el('small', e.origin + ' manualmente', 'origin'));
   return card;
 }
 
@@ -558,11 +624,8 @@ function showDay(day) {
   }
   const items = eventsForDay(state.schedule.events, day);
   detail.append(el('h2', dayLabel(day)));
-  if (!items.length) {
-    const covered = state.document.parsed.dates.includes(day);
-    detail.append(el('p', covered ? 'Sin turno asignado' : 'No cubierto por la hoja'));
-    return;
-  }
+  if (!state.document.parsed.dates.includes(day)) detail.append(el('p', 'No cubierto por la hoja'));
+  else if (!items.length) detail.append(el('p', 'Sin turno asignado'));
   const tomorrow = add(day, 1);
   const nearby = state.schedule.events.filter(e => e.day === day || e.endDay === day || e.day === tomorrow);
   const warnings = eventWarnings(items, [], state.settings.holidays);
@@ -570,7 +633,188 @@ function showDay(day) {
     if (a.day !== b.day && (a.day === day || b.day === day))
       warnings.push('Solapamiento: ' + a.day + ' ' + service(a) + ' / ' + service(b));
   }
-  detail.append(...items.map(shiftCard), ...warnings.map(w => el('p', w, 'warning')));
+  for (const e of items) {
+    const card = shiftCard(e);
+    if (canEdit()) {
+      if (state.changes.notes[e.id]) card.append(el('p', state.changes.notes[e.id], 'personal'));
+      const actions = el('div', undefined, 'shiftActions');
+      actions.append(action('Editar', () => openEditor(e)), action('Eliminar', () => deleteShift(e), 'secondary remove'));
+      if (state.changes.edited[e.id] || (!state.changes.added[e.id] && state.changes.notes[e.id]))
+        actions.append(action('Restaurar original', () => restoreShift(e.id)));
+      card.append(actions);
+    }
+    detail.append(card);
+  }
+  detail.append(...warnings.map(w => el('p', w, 'warning')));
+  if (canEdit()) {
+    detail.append(action('Añadir turno', () => openEditor(), ''));
+    if (!storage.revision) detail.append(el('p', 'Solo esta sesión. Activa el guardado en Ajustes para conservar los cambios.', 'hint'));
+  }
+}
+
+function action(label, handler, cls = 'secondary') {
+  const button = el('button', label, cls);
+  button.onclick = handler;
+  return button;
+}
+
+function renderDeleted() {
+  const hidden = canEdit() ? state.schedule.originals.filter(e => state.changes.removed.includes(e.id)) : [];
+  $('deletedPanel').hidden = !hidden.length;
+  $('deletedTitle').textContent = 'Turnos eliminados (' + hidden.length + ')';
+  $('deletedList').replaceChildren();
+  for (const e of hidden)
+    $('deletedList').append(el('p', e.day + ' · ' + service(e) + ' · ' + timeRange(e)),
+      action('Restaurar original', () => restoreShift(e.id)));
+}
+
+let editing = null, customTime = false;
+for (const type of types) $('editType').add(new Option(type, type));
+
+function showDuration() {
+  const day = $('editDay').value;
+  const timing = manualTiming(day, $('editStart').value, $('editEnd').value);
+  $('duration').textContent = timing ? fmt(timing.hours) + ' h · Termina el ' + dayLabel(timing.endDay)
+    + (timing.endDay !== day ? ' (día siguiente)' : '') : 'Indica dos horas distintas. Si el fin es anterior, termina al día siguiente.';
+}
+
+function suggestTimes() {
+  const day = $('editDay').value;
+  if (!validDay(day)) return showDuration();
+  const label = norm($('editService').value);
+  if (customTime) return showDuration();
+  const mark = $('editType').value === 'Refuerzo' ? 'R' : '';
+  const { rules, holidays } = state.settings;
+  const suggested = scheduleEvent({ day, label, mark }, rules, new Set(holidays.split(/\s+/)));
+  $('editStart').value = suggested.start || '';
+  $('editEnd').value = suggested.end || '';
+  showDuration();
+}
+
+$('editService').onchange = () => {
+  const label = norm($('editService').value);
+  const type = assignmentType({ label, mark: label === 'REFUERZO R' ? 'R' : '' });
+  if (type !== 'Sin clasificar') $('editType').value = type;
+  customTime = false;
+  suggestTimes();
+};
+$('editType').onchange = () => {
+  if (!customTime) suggestTimes();
+};
+$('editDay').onchange = suggestTimes;
+$('editStart').oninput = $('editEnd').oninput = () => { customTime = true; showDuration(); };
+
+function openEditor(event = null) {
+  if (!canEdit() || (event && !state.schedule.events.includes(event))) return;
+  editing = event;
+  customTime = !!event?.origin;
+  $('editTitle').textContent = event ? 'Editar turno' : 'Añadir turno';
+  $('editDay').value = event?.day || state.agenda.selectedDay;
+  const labels = new Set([...Object.keys(defaults).filter(k => k !== 'NOCHE FESTIVA'),
+    ...state.schedule.events.map(e => e.label)]);
+  $('serviceOptions').replaceChildren(...[...labels].map(label => new Option(label, label.replace(/MANANA/g, 'MAÑANA'))));
+  $('editService').value = event?.label.replace(/MANANA/g, 'MAÑANA') || '';
+  $('editType').value = event?.type || 'Sin clasificar';
+  $('editStart').value = event?.start || '';
+  $('editEnd').value = event?.end || '';
+  $('editNote').value = event ? state.changes.notes[event.id] || '' : '';
+  $('editStorage').textContent = storage.revision ? 'Guardado local en este dispositivo.' : 'Solo esta sesión. Los cambios se perderán al cerrar o recargar.';
+  $('editError').hidden = true;
+  showDuration();
+  $('editor').showModal();
+}
+
+$('cancelEdit').onclick = () => $('editor').close();
+$('editor').onclose = () => {
+  if ($('editor').open) return;
+  editing = null;
+  $('shiftForm').reset();
+};
+
+function editError(message) {
+  if (!$('editor').open) return alert(message);
+  $('editError').hidden = false;
+  $('editError').textContent = message;
+  $('editError').scrollIntoView({ block: 'nearest' });
+}
+
+// Publicar los cambios solo después de confirmar la transacción completa.
+async function applyChanges(next, day, id) {
+  if (!canEdit() || $('saveEdit').disabled) return;
+  const events = effectiveEvents(state.schedule.originals, next);
+  const overlaps = findOverlaps(events).filter(pair => pair.some(e => e.id === id));
+  if (overlaps.length) {
+    const others = overlaps.map(pair => pair.find(e => e.id !== id));
+    if (!confirm('Posible solapamiento con ' + others.map(e => service(e) + ' · ' + timeRange(e)).join(', ')
+      + '. ¿Continuar de todos modos?')) return;
+  }
+  $('saveEdit').disabled = $('cancelEdit').disabled = true;
+  document.body.inert = true;
+  try {
+    if (storage.revision) await persist(state.document.parsed, next);
+  } catch (error) {
+    editError(error.message + ' No se ha aplicado el cambio.');
+    return;
+  } finally {
+    document.body.inert = false;
+    $('saveEdit').disabled = $('cancelEdit').disabled = false;
+  }
+  state.changes = next;
+  if ($('editor').open) $('editor').close();
+  state.agenda = { visibleMonth: day.slice(0, 7), selectedDay: day };
+  calculate();
+  status(storage.revision ? 'Agenda actualizada en este dispositivo.' : 'Cambios aplicados solo durante esta sesión.');
+  $('daydetail').scrollIntoView({ block: 'nearest' });
+}
+
+$('editor').oncancel = event => { if ($('saveEdit').disabled) event.preventDefault(); };
+$('shiftForm').onsubmit = async event => {
+  event.preventDefault();
+  if (!canEdit() || !$('editor').open || (editing && !state.schedule.events.includes(editing))) return;
+  const day = $('editDay').value, type = $('editType').value;
+  const serviceText = $('editService').value.trim();
+  const key = norm(serviceText);
+  const label = Object.hasOwn(defaults, key) || key === editing?.label ? key : serviceText;
+  const start = $('editStart').value, end = $('editEnd').value, note = $('editNote').value.trim();
+  if (!validDay(day) || !label || !types.includes(type)) return editError('Revisa la fecha, el servicio y el tipo de turno.');
+  const id = editing?.id || 'manual-' + crypto.getRandomValues(new Uint32Array(4)).join('-');
+  const next = structuredClone(state.changes);
+  const original = state.schedule.originals.find(e => e.id === id);
+  const unchanged = original && day === original.day && label === original.label && type === original.type
+    && start === (original.start || '') && end === (original.end || '');
+  if (unchanged) delete next.edited[id];
+  else {
+    if (!manualTiming(day, start, end)) return editError('Indica las horas de inicio y fin. Deben ser distintas.');
+    const target = original ? next.edited : next.added;
+    target[id] = { day, label, type, start, end };
+  }
+  if (note) next.notes[id] = note;
+  else delete next.notes[id];
+  await applyChanges(next, day, unchanged && !state.changes.edited[id] ? null : id);
+};
+
+async function deleteShift(e) {
+  if (!canEdit() || !state.schedule.events.includes(e)) return;
+  const next = structuredClone(state.changes);
+  const manual = !!next.added[e.id];
+  if (!confirm('¿Eliminar turno del ' + dayLabel(e.day) + ' · ' + service(e) + '? '
+    + (manual ? 'Se eliminará definitivamente.' : 'Podrás restaurar el original. Se perderán las ediciones y la nota.'))) return;
+  if (manual) delete next.added[e.id];
+  else next.removed.push(e.id);
+  delete next.edited[e.id];
+  delete next.notes[e.id];
+  await applyChanges(next, e.day, null);
+}
+
+async function restoreShift(id) {
+  const original = state.schedule.originals.find(e => e.id === id);
+  if (!canEdit() || !original || !confirm('¿Restaurar el turno original del ' + dayLabel(original.day)
+    + '? Se descartarán los cambios y la nota de este turno.')) return;
+  const next = structuredClone(state.changes);
+  delete next.edited[id];
+  delete next.notes[id];
+  next.removed = next.removed.filter(value => value !== id);
+  await applyChanges(next, original.day, id);
 }
 
 function selectDay(day) {
@@ -618,9 +862,10 @@ function calendar() {
     grid.append(b);
   }
   selectDay(state.agenda.selectedDay);
-  if (state.document.parsed.dates.some(d => d.startsWith(month))) summary($('monthStats'), items);
+  renderDeleted();
+  if (items.length || state.document.parsed.dates.some(d => d.startsWith(month))) summary($('monthStats'), items);
   else $('monthStats').textContent = 'Mes sin cobertura documental.';
-  $('list').replaceChildren(...items.map(e => line(e.day + ' · ' + service(e), timeRange(e))));
+  $('list').replaceChildren(...items.map(e => line(e.day + ' · ' + service(e) + (e.origin ? ' · ' + e.origin : ''), timeRange(e))));
   if (!items.length) $('list').textContent = 'Sin turnos conocidos en este mes.';
 }
 
@@ -671,7 +916,7 @@ async function agendaRecord(operation, record) {
       tx.oncomplete = () => resolve(request.result);
       request.onsuccess = () => {
         if (operation === 'read') return;
-        if (operation !== 'erase' && (request.result?.revision || '') !== storage.revision) {
+        if (!(operation === 'erase' && storage.issue) && (request.result?.revision || '') !== storage.revision) {
           tx.abort();
           return;
         }
@@ -699,8 +944,9 @@ function ownRecord(parsed) {
     assignments, dates: parsed.dates, notes: parsed.notes, excluded: parsed.excluded };
 }
 
-async function persist(parsed) {
+async function persist(parsed, changes = state.changes) {
   const record = ownRecord(parsed);
+  if (changeCount(changes)) record.changes = changes;
   try {
     await agendaRecord('save', record);
   } catch (error) { throw Error(storageError(error)); }
@@ -714,6 +960,7 @@ async function restoreAgenda() {
     if (!record) {
       if (storage.revision) {
         storage.revision = '';
+        state.changes = emptyChanges();
         storage.temporarySheet = false;
         status('La agenda guardada ya no está disponible. Importa tu hoja de nuevo.');
       }
@@ -727,6 +974,9 @@ async function restoreAgenda() {
       throw Error('invalid');
     const parsed = { dates, notes, excluded,
       assignments: assignments.map(({ day, label, mark }) => ({ day, label, mark, name: owner })) };
+    const changes = record.changes ?? emptyChanges();
+    if (!validChanges(changes, groupAssignments(parsed.assignments, owner))) throw Error('invalid');
+    state.changes = changes;
     storage.revision = revision;
     storage.issue = '';
     activateSheet(parsed, [owner], owner);
@@ -742,7 +992,7 @@ async function restoreAgenda() {
 
 function updateStorage() {
   const saved = !!storage.revision;
-  const own = state.profile.selected && state.profile.selected === state.profile.preferred && !storage.temporarySheet;
+  const own = canEdit();
   $('offer').hidden = !own || saved || storage.offered || !!storage.issue;
   $('storageState').textContent = storage.issue || (saved ? 'Tus turnos están guardados en este dispositivo.'
     : 'Guardado desactivado. Los turnos solo están disponibles durante esta sesión.');
@@ -755,6 +1005,7 @@ async function enableStorage() {
   document.body.inert = true;
   try {
     await persist(state.document.parsed);
+    if (state.profile.selected) calculate();
     status('Tus turnos se han guardado en este dispositivo.');
   } catch (error) {
     status(error.message + ' Los turnos actuales solo están en memoria.');
@@ -772,6 +1023,7 @@ async function removeAgenda(all = false) {
     storage.revision = '';
     storage.issue = '';
     storage.offered = true;
+    if (storage.temporarySheet) state.changes = emptyChanges();
     storage.temporarySheet = false;
     updateProfile();
     return true;
@@ -786,14 +1038,17 @@ $('enable').onclick = enableStorage;
 $('decline').onclick = () => { storage.offered = true; updateStorage(); };
 $('toggleStorage').onclick = async () => {
   if (!storage.revision) return enableStorage();
-  if (!confirm('¿Desactivar el guardado y borrar los turnos guardados? Para recuperarlos tendrás que importar el Word de nuevo.')) return;
+  const warning = storage.temporarySheet ? lossWarning() : changeCount()
+    ? ' Los cambios seguirán en esta sesión y se perderán al cerrar o recargar.' : '';
+  if (!confirm('¿Desactivar el guardado y borrar los turnos guardados? Para recuperar los originales tendrás que importar el Word de nuevo.' + warning)) return;
   if (await removeAgenda()) {
+    if (state.profile.selected) calculate();
     status('Guardado desactivado. Se han borrado los turnos guardados.');
     window.scrollTo(0, 0);
   }
 };
 $('erase').onclick = async () => {
-  if (!confirm('¿Borrar la agenda local, el perfil, los horarios personalizados y los festivos? Tendrás que configurar Saniturn de nuevo.')) return;
+  if (!confirm('¿Borrar la agenda local, el perfil, los horarios personalizados y los festivos? Tendrás que configurar Saniturn de nuevo.' + lossWarning())) return;
   if (!await removeAgenda(true)) return;
   try {
     for (const key of ['saniturn-habitual', 'turnos-name', 'turnos-config']) localStorage.removeItem(key);
@@ -837,18 +1092,24 @@ function consult(name) {
   state.profile.selected = name;
   $('name').value = name;
   if (name) calculate();
-  else state.schedule.events = [];
+  else {
+    state.schedule = { originals: [], events: [] };
+    $('daydetail').replaceChildren();
+    renderDeleted();
+  }
   updateProfile();
 }
 
 async function setPreferred(name) {
   const warning = storage.revision ? ' Se borrará la agenda guardada y se desactivará el guardado.' : '';
   if (!confirm((name ? '¿Confirmas a ' + name + ' como tu profesional habitual en este dispositivo?'
-    : '¿Olvidar el profesional habitual en este dispositivo?') + warning)) return;
+    : '¿Olvidar el profesional habitual en este dispositivo?') + warning + lossWarning())) return;
   if (storage.revision && !await removeAgenda()) return;
+  state.changes = emptyChanges();
   storage.offered = false;
   $('consent').checked = false;
   savePreferred(name);
+  if (state.profile.selected) calculate();
 }
 
 function savePreferred(name) {
@@ -943,20 +1204,22 @@ $('file').onchange = async () => {
       ? 'Hay varias coincidencias posibles. ' : 'No se encontró el habitual exacto. ';
     const warning = parsed.excluded ? 'Semanas excluidas por fechas sin confirmar: ' + parsed.excluded + '. ' : '';
     let message = reason + (!preferred ? '' : selected ? 'Hoja cargada.' : 'Selecciona un profesional en la cabecera.');
-    if (storage.revision) {
-      const action = selected ? 'La nueva planificación sustituirá a tu agenda guardada. ¿Continuar?'
+    const temporary = !!storage.revision && !selected;
+    if (storage.revision || changeCount()) {
+      const action = !temporary ? 'La nueva planificación sustituirá a tu agenda.' + lossWarning() + ' ¿Continuar?'
         : reason + '¿Consultar la hoja temporalmente sin sustituir la agenda guardada?';
       const issues = parsed.notes.length ? 'Avisos de la hoja: ' + parsed.notes.length + '. ' : '';
       if (!confirm(coverageText(parsed) + '\n' + warning + issues + action)) {
         status('Importación cancelada. Se conserva la hoja anterior.');
         return;
       }
-      if (selected) {
-        await persist(parsed);
+      if (selected && storage.revision) {
+        await persist(parsed, emptyChanges());
         message = 'Nueva agenda guardada en este dispositivo.';
       }
     }
-    activateSheet(parsed, names, selected, !!storage.revision && !selected);
+    if (!temporary) state.changes = emptyChanges();
+    activateSheet(parsed, names, selected, temporary);
     status(warning + message);
     window.scrollTo(0, 0);
   } catch (e) {
@@ -1083,6 +1346,7 @@ function navigate(focus) {
   const target = location.hash.slice(1);
   const links = [...document.querySelectorAll('nav a')];
   state.screen = links.some(a => a.hash === location.hash) ? target : 'inicio';
+  if ($('editor').open) $('editor').close();
   if ($('exportPanel').open) $('exportPanel').close();
   for (const a of links) {
     const id = a.hash.slice(1);
