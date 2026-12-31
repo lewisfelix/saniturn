@@ -77,7 +77,32 @@
   }
   try {
     if (!baseline) await ready;
-    // Synthetic holiday list, independent of the unverified shipping list.
+    if (!baseline) {
+      const expected = '01-01 01-06 03-19 03-25 03-26 05-01 05-15 08-16 10-12 11-01 11-09 12-06 12-08 12-25'
+        .split(' ').map(value => '2027-' + value);
+      const old = '01-01 01-06 04-02 04-03 05-01 05-02 05-15 08-15 10-12 11-02 11-09 12-07 12-08 12-25'
+        .split(' ').map(value => '2026-' + value);
+      check('calendario Madrid capital 2026 y 2027', $('holidays').value.split('\n'), [...old, ...expected]);
+      const calendar = new Set(initialHolidays.split('\n'));
+      const nightEnding = end => scheduleEvent({day: add(end, -1), label: 'CIP-HOSPIT NOCHE', mark: ''}, defaults, calendar);
+      for (const end of expected) {
+        const e = nightEnding(end);
+        check('noche que finaliza en festivo ' + end, [e.start, e.endDay, e.end, e.hours], ['22:00', end, '09:00', 11]);
+      }
+      check('fin laborable tras la Almudena', nightEnding('2027-11-10').end, '08:30');
+      check('fin en sábado, domingo y lunes ordinario', ['2027-05-22','2027-05-23','2027-05-24']
+        .map(date => nightEnding(date).end), ['09:00','09:00','08:30']);
+      const item = buildEvents([{name:'TEST-01',day:'2027-11-08',label:'CIP-HOSPIT NOCHE',mark:''}],
+        'TEST-01', defaults, initialHolidays);
+      check('aviso solo para calendario incompleto', [eventWarnings(item, [], initialHolidays),
+        eventWarnings(item, [], previousHolidays)], [[], ['Revisa festivos del año 2027']]);
+      localStorage.setItem('turnos-config', JSON.stringify({holidays: previousHolidays}));
+      check('actualizar lista antigua intacta', readPreferences().settings.holidays, initialHolidays);
+      const custom = previousHolidays + '\n2027-02-11';
+      localStorage.setItem('turnos-config', JSON.stringify({holidays: custom}));
+      check('respetar lista personalizada', readPreferences().settings.holidays, custom);
+    }
+    // Synthetic holiday list for the original regression cases.
     $('holidays').value = '2026-12-31';
     $('save').click();
     if (!baseline) {

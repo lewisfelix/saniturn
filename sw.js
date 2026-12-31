@@ -1,6 +1,6 @@
 // Cada instalación administra solo los recursos de su propia ruta.
 const PREFIX = 'saniturn-shell:' + self.registration.scope + ':';
-const CACHE = PREFIX + '2.0.0-rc.1';
+const CACHE = PREFIX + 'madrid-2027:2.0.0-rc.1';
 const FILES = ['./', 'index.html', 'app.js', 'style.css', 'manifest.json', 'icon.png', 'icon-512.png'];
 const ASSETS = new Set(FILES.map(path => new URL(path, self.registration.scope).href));
 

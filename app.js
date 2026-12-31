@@ -24,10 +24,11 @@ const defaults = {
   'URGENCIA TARDE (16-23)': ['16:00', '23:00']
 };
 
-const initialHolidays = '2026-01-01 2026-01-06 2026-04-02 2026-04-03 2026-05-01 2026-05-02 2026-05-15 2026-08-15 2026-10-12 2026-11-02 2026-11-09 2026-12-07 2026-12-08 2026-12-25 2027-01-01 2027-01-06'.replaceAll(
-  ' ',
-  '\n'
-);
+// Madrid capital. Fuentes oficiales y alcance en README.md.
+const holidays2026 = '2026-01-01 2026-01-06 2026-04-02 2026-04-03 2026-05-01 2026-05-02 2026-05-15 2026-08-15 2026-10-12 2026-11-02 2026-11-09 2026-12-07 2026-12-08 2026-12-25';
+const holidays2027 = '2027-01-01 2027-01-06 2027-03-19 2027-03-25 2027-03-26 2027-05-01 2027-05-15 2027-08-16 2027-10-12 2027-11-01 2027-11-09 2027-12-06 2027-12-08 2027-12-25';
+const previousHolidays = (holidays2026 + ' 2027-01-01 2027-01-06').replaceAll(' ', '\n');
+const initialHolidays = (holidays2026 + ' ' + holidays2027).replaceAll(' ', '\n');
 
 // Solo se recupera una preferencia confirmada explícitamente.
 function readPreferences() {
@@ -37,7 +38,9 @@ function readPreferences() {
     const saved = JSON.parse(localStorage.getItem('turnos-config') || 'null');
     if (saved) {
       settings.rules = { ...settings.rules, ...saved.rules };
-      settings.holidays = saved.holidays;
+      // Actualizar únicamente la lista anterior intacta, sin escribir preferencias al abrir.
+      if (typeof saved.holidays === 'string' && saved.holidays !== previousHolidays)
+        settings.holidays = saved.holidays;
     }
   } catch { }
   try {
@@ -388,11 +391,13 @@ function findOverlaps(items) {
 
 function eventWarnings(items, notes, holidays) {
   const warn = [...notes];
+  const check2027 = !holidays2027.split(' ').every(day => holidays.includes(day));
   for (const e of items) {
     const repetition = repetitionWarning(e);
     if (repetition) warn.push(repetition);
     if (!e.start) warn.push('Horario pendiente: ' + e.day + ' ' + e.label);
-    if (e.type === 'Noche' && (e.endDay > '2027-01-10' || !holidays.includes(e.endDay.slice(0, 4))))
+    if (e.type === 'Noche' && (e.endDay > '2027-12-31' || (e.endDay.startsWith('2027-') && check2027)
+        || !holidays.includes(e.endDay.slice(0, 4))))
       warn.push('Revisa festivos del año ' + e.endDay.slice(0, 4))
   }
   for (const [a, b] of findOverlaps(items))

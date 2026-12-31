@@ -25,7 +25,15 @@ Selecciona un día para añadir, editar o eliminar turnos y añadir notas. Puede
 
 Los horarios se interpretan en Europe/Madrid. Un fin anterior al inicio corresponde al día siguiente. La noche CIP-HOSPIT termina a las 09:00 si el día de fin es sábado, domingo o festivo configurado y a las 08:30 en los demás casos. La marca R prevalece sobre la fila y P mantiene el horario habitual. Revisa las mañanas de Costa Rica y los refuerzos especiales. Los horarios desconocidos quedan pendientes de confirmación.
 
-La lista inicial incluye los festivos de Madrid capital de 2026 y el 1 y 6 de enero de 2027. Revisa los horarios y completa los festivos de otros periodos en Ajustes. Las estadísticas suman horas nominales programadas sin compensar cambios de hora y excluyen de la suma los turnos sin horario.
+La lista inicial incluye los festivos de Madrid capital de 2026 y 2027. Revisa los horarios y completa los festivos de otros periodos en Ajustes. Las estadísticas suman horas nominales programadas sin compensar cambios de hora y excluyen de la suma los turnos sin horario.
+
+### Festivos de Madrid capital en 2027
+
+El [calendario laboral de la Comunidad de Madrid](https://www.comunidad.madrid/empleo/calendario-laboral-comunidad-madrid-municipios) recoge las doce fiestas nacionales y autonómicas del Decreto 82/2026, de 30 de septiembre. Son el 1 y 6 de enero, 19, 25 y 26 de marzo, 1 de mayo, 16 de agosto (traslado de la Asunción), 12 de octubre, 1 de noviembre y 6, 8 y 25 de diciembre.
+
+El [Ayuntamiento de Madrid](https://diario.madrid.es/blog/2026/10/10/calendario-laboral-2027-todos-los-dias-festivos-en-la-ciudad-de-madrid/) añade el 15 de mayo (San Isidro) y el 9 de noviembre (Almudena). San Isidro se mantiene en sábado.
+
+Si la lista guardada coincide exactamente con la lista inicial anterior, Saniturn aplica la nueva al abrir. Las listas personalizadas se conservan. Comprueba en Ajustes si necesitas completar la tuya.
 
 ## Exportación de calendario
 
