@@ -79,8 +79,12 @@ function line(a, b) {
   return e
 }
 
-function status(s) {
-  $('setupStatus').textContent = $('status').textContent = s
+let statusTimer;
+function status(message, brief = false) {
+  clearTimeout(statusTimer);
+  $('status').classList.toggle('brief', brief);
+  $('setupStatus').textContent = $('status').textContent = message;
+  if (brief) statusTimer = setTimeout(() => status(''), 4000);
 }
 
 for (const [k, v] of Object.entries(state.settings.rules)) {
@@ -107,7 +111,8 @@ $('save').onclick = () => {
   state.settings.holidays = $('holidays').value;
   try {
     localStorage.setItem('turnos-config', JSON.stringify(state.settings));
-    $('configStatus').textContent = 'Configuración guardada en este dispositivo.';
+    $('configStatus').textContent = '';
+    status('Configuración guardada en este dispositivo.', true);
   } catch {
     $('configStatus').textContent = 'Configuración aplicada, pero no se pudo guardar.';
   }
@@ -399,7 +404,7 @@ function eventWarnings(items, notes, holidays) {
 function fillPeriods(select, period) {
   const dates = state.document.parsed.dates;
   const months = [...new Set([...dates, ...state.schedule.events.map(e => e.day)].map(d => d.slice(0, 7)))].sort();
-  select.replaceChildren(new Option('Toda la hoja', 'all'),
+  select.replaceChildren(new Option('Toda la agenda', 'all'),
     ...months.map(m => new Option(monthLabel(m), m)));
   select.value = months.includes(period) ? period : 'all';
 }
@@ -478,6 +483,18 @@ const monthLabel = month => date(month + '-01').toLocaleDateString('es-ES', {
   month: 'long', year: 'numeric', timeZone: 'UTC'
 });
 
+const shortDate = new Intl.DateTimeFormat('es-ES', {
+  day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC'
+});
+
+function planningPeriod() {
+  const dates = state.document.parsed.dates;
+  const events = state.schedule.events;
+  const first = events.length && events[0].day < dates[0] ? events[0].day : dates[0];
+  const last = events.length && events.at(-1).day > dates.at(-1) ? events.at(-1).day : dates.at(-1);
+  return shortDate.formatRange(date(first), date(last));
+}
+
 function madridDay(now = new Date()) {
   const parts = new Intl.DateTimeFormat('en-CA', {
     year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'Europe/Madrid'
@@ -493,6 +510,7 @@ function warningsFor(items) {
 
 function render() {
   const shown = visibleEvents();
+  $('statsPeriod').textContent = state.filters.period === 'all' ? planningPeriod() : monthLabel(state.filters.period);
   const metrics = eventMetrics(shown);
   $('stats').replaceChildren(...[
     [metrics.count, 'Turnos'],
@@ -507,6 +525,8 @@ function render() {
   renderBreakdown(shown);
   $('warnings').replaceChildren(...warningsFor(shown));
 }
+
+const shiftCount = count => count === 1 ? '1 turno' : count + ' turnos';
 
 function renderBreakdown(shown) {
   const colors = ['#007ca8', '#bd751c', '#7955b5', '#16836c', '#687680'];
@@ -553,16 +573,16 @@ function renderBreakdown(shown) {
     const info = el('div');
     info.append(
       el('strong', d.type),
-      el('small', `${d.count} turnos · ${fmt(d.hours)} h${d.unknown ? ' · ' + d.unknown + ' sin horario' : ''}`)
+      el('small', `${shiftCount(d.count)} · ${fmt(d.hours)} h${d.unknown ? ' · ' + d.unknown + ' sin horario' : ''}`)
     );
     row.append(dot, info, el('strong', d.percent !== null ? fmt(d.percent) + ' %' : '—'));
     legend.append(row)
   }
   $('bars').replaceChildren(svg, legend);
   if (unknown)
-    $('bars').append(el('p', `${unknown} turnos sin horario: no incluidos en las horas.`, 'chart-note'));
+    $('bars').append(el('p', `${shiftCount(unknown)} sin horario. El total de horas solo incluye los horarios conocidos.`, 'chart-note'));
   $('services').replaceChildren(...services.map(({ label, count, hours, unknown }) =>
-    line(label, `${count} turnos · ${fmt(hours)} h${unknown ? ' · ' + unknown + ' sin horario' : ''}`)
+    line(label.replace(/\bMANANA\b/g, 'MAÑANA'), `${shiftCount(count)} · ${fmt(hours)} h${unknown ? ' · ' + unknown + ' sin horario' : ''}`)
   ));
 }
 $('chartMode').onchange = () => {
@@ -607,11 +627,17 @@ function renderHome(now = new Date()) {
   const box = $('upcoming');
   box.replaceChildren();
   for (const e of active) box.append(el('h2', 'En curso'), shiftCard(e));
-  if (next) box.append(el('h2', 'Próximo turno'), el('p', dayLabel(next.day)), shiftCard(next));
+  if (next) {
+    const when = next.day === today ? 'Hoy' : next.day === add(today, 1) ? 'Mañana' : dayLabel(next.day);
+    const block = el('div', undefined, 'nextShift');
+    block.append(el('h2', 'Próximo turno'), el('p', when), shiftCard(next));
+    box.append(block);
+  }
   else box.append(el('h2', 'Sin próximo turno conocido'));
   if (!state.document.parsed.dates.includes(today)) box.append(el('p', 'Hoy no está cubierto por la hoja.'));
   else if (!active.length && !events.some(e => e.day === today)) box.append(el('p', 'Hoy no tienes turnos asignados.'));
   if (events.some(e => !e.start && e.day >= today)) box.append(el('p', 'Hay turnos pendientes de horario.'));
+  $('homePeriod').textContent = planningPeriod();
   summary($('homeStats'), events);
 }
 
@@ -763,7 +789,7 @@ async function applyChanges(next, day, id) {
   if ($('editor').open) $('editor').close();
   state.agenda = { visibleMonth: day.slice(0, 7), selectedDay: day };
   calculate();
-  status(storage.revision ? 'Agenda actualizada en este dispositivo.' : 'Cambios aplicados solo durante esta sesión.');
+  status(storage.revision ? 'Agenda actualizada en este dispositivo.' : 'Cambios aplicados solo durante esta sesión.', true);
   $('daydetail').scrollIntoView({ block: 'nearest' });
 }
 
@@ -844,7 +870,8 @@ function calendar() {
     if (day === today) b.setAttribute('aria-current', 'date');
     const label = shifts.length ? shifts.map(e => service(e) + ' ' + e.type + ' ' + timeRange(e)).join(', ')
       : covered ? 'Sin turno asignado' : 'Sin cobertura';
-    b.setAttribute('aria-label', dayLabel(day) + ', ' + label);
+    b.setAttribute('aria-label', dayLabel(day) + ', ' + label + (!covered && shifts.length ? ', Sin cobertura' : ''));
+    b.setAttribute('aria-controls', 'daydetail');
     b.append(el('span', i, 'number'));
     const marks = el('span', undefined, 'marks');
     for (const e of shifts) {
@@ -856,8 +883,12 @@ function calendar() {
     b.append(marks);
     b.onclick = () => {
       selectDay(day);
-      if (matchMedia('(max-width: 767px)').matches)
-        $('daydetail').scrollIntoView({ block: 'nearest' });
+      if (matchMedia('(max-width: 767px)').matches) {
+        const rect = $('daydetail').getBoundingClientRect();
+        const bottom = document.querySelector('nav').getBoundingClientRect().top - 12;
+        const delta = Math.min(rect.top - 12, rect.bottom - bottom);
+        if (delta > 0) window.scrollBy(0, delta);
+      }
     };
     grid.append(b);
   }
@@ -865,7 +896,7 @@ function calendar() {
   renderDeleted();
   if (items.length || state.document.parsed.dates.some(d => d.startsWith(month))) summary($('monthStats'), items);
   else $('monthStats').textContent = 'Mes sin cobertura documental.';
-  $('list').replaceChildren(...items.map(e => line(e.day + ' · ' + service(e) + (e.origin ? ' · ' + e.origin : ''), timeRange(e))));
+  $('list').replaceChildren(...items.map(e => line(shortDate.format(date(e.day)) + ' · ' + service(e) + (e.origin ? ' · ' + e.origin : ''), timeRange(e))));
   if (!items.length) $('list').textContent = 'Sin turnos conocidos en este mes.';
 }
 
@@ -981,7 +1012,7 @@ async function restoreAgenda() {
     storage.issue = '';
     activateSheet(parsed, [owner], owner);
     history.replaceState(null, '', '#inicio');
-    status('Agenda recuperada. Para consultar compañeros, vuelve a importar la hoja.');
+    status('');
   } catch (error) {
     storage.issue = error.message === 'invalid'
       ? 'La agenda guardada no es válida o no corresponde al perfil. Revisa los datos locales en Ajustes.'
@@ -994,6 +1025,10 @@ function updateStorage() {
   const saved = !!storage.revision;
   const own = canEdit();
   $('offer').hidden = !own || saved || storage.offered || !!storage.issue;
+  const indicator = $('localState');
+  indicator.textContent = storage.issue ? 'Revisar guardado' : !own && state.profile.selected
+    ? 'Consulta temporal' : saved ? 'Guardado local' : 'Solo esta sesión';
+  indicator.classList.toggle('saved', !!own && saved && !storage.issue);
   $('storageState').textContent = storage.issue || (saved ? 'Tus turnos están guardados en este dispositivo.'
     : 'Guardado desactivado. Los turnos solo están disponibles durante esta sesión.');
   $('toggleStorage').textContent = saved ? 'Desactivar y borrar turnos guardados' : 'Recordar mis turnos en este dispositivo';
@@ -1006,7 +1041,7 @@ async function enableStorage() {
   try {
     await persist(state.document.parsed);
     if (state.profile.selected) calculate();
-    status('Tus turnos se han guardado en este dispositivo.');
+    status('Tus turnos se han guardado en este dispositivo.', true);
   } catch (error) {
     status(error.message + ' Los turnos actuales solo están en memoria.');
   } finally {
@@ -1043,7 +1078,7 @@ $('toggleStorage').onclick = async () => {
   if (!confirm('¿Desactivar el guardado y borrar los turnos guardados? Para recuperar los originales tendrás que importar el Word de nuevo.' + warning)) return;
   if (await removeAgenda()) {
     if (state.profile.selected) calculate();
-    status('Guardado desactivado. Se han borrado los turnos guardados.');
+    status('Guardado desactivado. Se han borrado los turnos guardados.', true);
     window.scrollTo(0, 0);
   }
 };
@@ -1079,7 +1114,7 @@ function updateProfile() {
   $('back').hidden = !available && !storage.temporarySheet;
   $('scope').textContent = !selected ? 'Sin selección' : temporary ? 'Consulta temporal · ' + selected : 'Mis turnos';
   $('export').disabled = !selected;
-  for (const id of ['result', 'agendaContent', 'homeContent', 'openAgenda']) $(id).hidden = !selected;
+  for (const id of ['result', 'agendaContent', 'homeContent', 'openAgenda', 'importNew']) $(id).hidden = !selected;
   $('empty').hidden = !!selected || state.screen === 'ajustes';
   if (state.document.parsed) {
     $('emptyTitle').textContent = 'Elige un profesional';
@@ -1117,7 +1152,7 @@ function savePreferred(name) {
     if (name) localStorage.setItem('saniturn-habitual', name);
     else localStorage.removeItem('saniturn-habitual');
     localStorage.removeItem('turnos-name');
-    status(name ? 'Profesional habitual guardado.' : 'Preferencia eliminada.');
+    status(name ? 'Profesional habitual guardado.' : 'Preferencia eliminada.', true);
   } catch {
     status('No se pudo guardar la preferencia. Solo se aplica a esta sesión.');
   }
@@ -1159,11 +1194,12 @@ $('begin').onclick = async () => {
   history.replaceState(null, '', '#inicio');
   navigate(true);
 };
-for (const id of ['start', 'importNew', 'importFirst', 'another'])
+for (const id of ['start', 'importNew', 'importSettings', 'importFirst', 'another'])
   $(id).onclick = () => $('file').click();
 
 function coverageText(parsed) {
-  return parsed.dates[0] + ' a ' + parsed.dates.at(-1) + ' · ' + parsed.dates.length + ' días cubiertos';
+  return shortDate.formatRange(date(parsed.dates[0]), date(parsed.dates.at(-1))) + ' · '
+    + (parsed.dates.length === 1 ? '1 día cubierto' : parsed.dates.length + ' días cubiertos');
 }
 
 function activateSheet(parsed, names, selected, temporary = false) {
@@ -1210,7 +1246,7 @@ $('file').onchange = async () => {
         : reason + '¿Consultar la hoja temporalmente sin sustituir la agenda guardada?';
       const issues = parsed.notes.length ? 'Avisos de la hoja: ' + parsed.notes.length + '. ' : '';
       if (!confirm(coverageText(parsed) + '\n' + warning + issues + action)) {
-        status('Importación cancelada. Se conserva la hoja anterior.');
+        status('Importación cancelada. Se conserva la hoja anterior.', true);
         return;
       }
       if (selected && storage.revision) {
@@ -1220,7 +1256,7 @@ $('file').onchange = async () => {
     }
     if (!temporary) state.changes = emptyChanges();
     activateSheet(parsed, names, selected, temporary);
-    status(warning + message);
+    status(warning + message, !warning && !reason);
     window.scrollTo(0, 0);
   } catch (e) {
     window.scrollTo(0, 0);
@@ -1376,7 +1412,7 @@ document.addEventListener('visibilitychange', () => {
 // Registro de la PWA cuando se sirve desde un origen compatible.
 if ('serviceWorker' in navigator && location.protocol !== 'file:')
   navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready).then(() => {
-    $('offline').textContent = 'Recursos offline preparados'
+    $('offline').textContent = 'Recursos disponibles sin conexión'
   }).catch(() => {
-    $('offline').textContent = 'No se pudo preparar el modo offline'
+    $('offline').textContent = 'No se pudo preparar el modo sin conexión'
   });

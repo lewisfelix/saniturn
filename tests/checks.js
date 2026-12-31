@@ -330,7 +330,7 @@
       const text = unfold(await exported.text());
       check('ICS de la selección visible', [text.match(/BEGIN:VEVENT/g).length,
         text.includes('UID:TEST-02%7C2027-01-04%7CCONSULTA%20MANANA%7C@mis-turnos.local'),
-        $('list').textContent.includes('2027-01-04')], [1, true, true]);
+        $('list').textContent.includes(shortDate.format(date('2027-01-04')))], [1, true, true]);
       check('consulta no modifica preferencia', initialState().profile.preferred, 'TEST-01');
       confirmAction('remember', true);
       await importSample('servicios');
@@ -391,6 +391,17 @@
       check('Inicio incluye noche en curso y siguiente fuera del filtro',
         ['En curso', 'CIP-HOSPIT NOCHE', 'Próximo turno', 'HOSPITAL TARDE (R)']
           .every(t => $('upcoming').textContent.includes(t)), true);
+      renderHome(new Date('2026-12-31T12:00:00Z'));
+      check('próximo turno mañana en Madrid', $('upcoming').querySelector('.nextShift p').textContent, 'Mañana');
+      renderHome(new Date('2026-12-31T23:30:00Z'));
+      check('cambio de día en Madrid', $('upcoming').querySelector('.nextShift p').textContent, 'Hoy');
+      check('periodos de Inicio y Estadísticas independientes', [$('homePeriod').textContent.includes('2027'),
+        $('statsPeriod').textContent], [true, 'diciembre de 2026']);
+      const outside = $('calendar').querySelector('.outside');
+      check('día sin cobertura legible y accesible', [outside.getAttribute('aria-label').includes('Sin cobertura'),
+        getComputedStyle(outside.querySelector('.number')).textDecorationLine, outside.getAttribute('aria-controls')],
+        [true, 'none', 'daydetail']);
+      check('indicador de sesión sin guardado', $('localState').textContent, 'Solo esta sesión');
       await importSample('perfiles');
       check('coincidencias ambiguas sin selección automática', [state.profile.selected, state.profile.preferred,
         $('status').textContent.includes('coincidencias'), $('export').disabled], ['', 'TEST-01', true, true]);
@@ -402,6 +413,8 @@
       const fixedTime = new Date('2026-01-01T12:00:00Z');
       const beforeSave = ics(current.events, fixedTime);
       await $('toggleStorage').onclick();
+      check('indicador y confirmación accesible de guardado local', [$('localState').textContent,
+        $('status').getAttribute('role'), $('status').classList.contains('brief')], ['Guardado local', 'status', true]);
       const saved = await agendaRecord('read');
       check('activar desde Ajustes guarda solo originales propios', [saved.owner, saved.assignments.length,
         Object.keys(saved).sort(), Object.keys(saved.assignments[0]).sort(), JSON.stringify(saved).includes('TEST-02')],
@@ -429,6 +442,7 @@
         try {
           openAgendaDB = () => Promise.reject(new DOMException('test', 'QuotaExceededError'));
           await importSample('combinadas');
+          check('error persistente de guardado', $('status').classList.contains('brief'), false);
           check('sin espacio mantiene la agenda y avisa', [previousSheet === current.parsed,
             $('status').textContent.includes('espacio')], [true, true]);
           await $('toggleStorage').onclick();

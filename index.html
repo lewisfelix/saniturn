@@ -33,7 +33,9 @@
     <p id="setupStatus" role="status"></p>
   </section>
   <header hidden>
-    <a class="brand" href="#inicio"><img src="icon.png" alt="" width="40" height="40">saniturn</a>
+    <div class="identity"><a class="brand" href="#inicio"><img src="icon.png" alt="" width="40" height="40">saniturn</a>
+      <span id="localState"></span>
+    </div>
     <label class="picker"><span>Profesional</span>
       <select aria-label="Profesional consultado" id="name" autocomplete="off" disabled><option value="">Sin hoja activa</option></select>
     </label>
@@ -45,13 +47,16 @@
     <a href="#ajustes"><svg viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></svg>Ajustes</a>
   </nav>
   <main hidden>
-    <p id="status" role="status"></p>
+    <p id="status" role="status" aria-atomic="true"></p>
     <div id="temporary" class="notice" hidden>
       <span id="temporaryText"></span>
       <button id="back" class="secondary">Volver a mis turnos</button>
     </div>
     <section id="inicio">
-      <h1 id="greeting" tabindex="-1">Inicio</h1>
+      <div class="heading">
+        <h1 id="greeting" tabindex="-1">Inicio</h1>
+        <button id="importNew" class="secondary" hidden>Importar nueva hoja</button>
+      </div>
       <article id="offer" hidden>
         <h2>¿Quieres recordar tus turnos?</h2>
         <p>Guarda tus turnos, cambios y notas en este dispositivo para abrirlos sin volver a importar el Word. Puedes borrarlos en Ajustes. Sin sincronización entre dispositivos ni copia de seguridad.</p>
@@ -63,10 +68,9 @@
           <a class="action" href="#agenda">Ver agenda →</a>
         </article>
         <aside>
-          <article><h2>Resumen de planificación</h2><div id="homeStats"></div>
+          <article><h2>Resumen de planificación</h2><p id="homePeriod"></p><div id="homeStats"></div>
             <a href="#estadisticas">Ver estadísticas →</a></article>
-          <article><h2>Hoja activa</h2><p id="homeCoverage"></p>
-            <button id="importNew">Importar nueva hoja</button></article>
+          <article><h2>Hoja activa</h2><p id="homeCoverage"></p></article>
         </aside>
       </div>
     </section>
@@ -100,7 +104,8 @@
     <section id="estadisticas" hidden>
       <h1 tabindex="-1">Estadísticas</h1>
       <article id="result" hidden>
-        <label>Periodo<select id="period"></select></label>
+        <div class="periodRow"><label>Periodo<select id="period"></select></label>
+          <p id="statsPeriod"></p></div>
         <div id="stats" class="stats"></div>
 
         <details class="breakdown" open>
@@ -123,37 +128,40 @@
       <div class="columns">
         <article>
           <h2>Hoja de turnos</h2>
-          <p>Selecciona un DOCX. Solo puede haber una hoja activa.</p>
-          <label>Documento Word<input id="file" autocomplete="off" type="file" accept=".doc,.docx"></label>
+          <p>Solo puede haber una hoja activa.</p>
           <p id="coverage"></p>
+          <input id="file" hidden autocomplete="off" type="file" accept=".doc,.docx">
+          <button id="importSettings">Importar hoja DOCX</button>
           <a id="openAgenda" href="#agenda" hidden>Ver agenda →</a>
         </article>
         <article>
           <h2>Profesional habitual</h2>
           <p id="habitual"></p>
-          <p>Selecciona tu nombre en la cabecera y confírmalo para recordarlo en este dispositivo.</p>
+          <p>Para cambiar de perfil, elige otro nombre en la cabecera y confírmalo aquí.</p>
           <button id="remember" disabled>Confirmar como habitual</button>
           <button id="forget" class="secondary" hidden>Olvidar habitual</button>
         </article>
-        <article>
-          <details>
-            <summary>Configuración de horarios y festivos</summary>
-            <div id="rules"></div>
-            <label>Festivos de Madrid capital (AAAA-MM-DD, uno por línea)<textarea id="holidays" rows="6"></textarea></label>
-            <p>Lista inicial 2026 y enero de 2027, no verificada oficialmente: verifica los festivos oficiales y añade otros años. Sábados y domingos se detectan automáticamente.</p>
-            <button id="save">Guardar configuración</button>
-          </details>
-          <p id="configStatus" role="status"></p>
-        </article>
         <article><h2>Guardado local</h2>
           <p id="storageState" role="status"></p>
-          <p>Guarda tus turnos, cambios, notas y cobertura para consultarlos sin importar el Word de nuevo. El navegador puede borrar estos datos. No hay sincronización entre dispositivos ni copia de seguridad.</p>
+          <p>Solo se conservan tus turnos, cambios, notas y cobertura. El navegador puede borrarlos. No hay sincronización ni copia de seguridad.</p>
           <button id="toggleStorage">Recordar mis turnos en este dispositivo</button>
           <button class="secondary" id="erase">Borrar datos locales</button>
         </article>
-        <article><h2>Privacidad</h2><p>El perfil habitual, los horarios y los festivos se recuerdan en este navegador. El Word nunca se guarda.</p>
-          <p>La consulta de compañeros es temporal. Los archivos exportados pueden incluir datos personales.</p>
-          <p id="offline" role="status">Modo sin conexión pendiente</p></article>
+        <div class="settingsGroup">
+          <article>
+            <details>
+              <summary>Horarios y festivos</summary>
+              <div id="rules"></div>
+              <label>Festivos de Madrid capital (AAAA-MM-DD, uno por línea)<textarea id="holidays" rows="6"></textarea></label>
+              <p>Revisa los festivos de 2026 y enero de 2027 antes de usarlos. Añade otros años si los necesitas. Los fines de semana se detectan automáticamente.</p>
+              <button id="save">Guardar configuración</button>
+            </details>
+            <p id="configStatus" role="status"></p>
+          </article>
+          <article><h2>Privacidad</h2><p>El perfil, los horarios y los festivos se guardan en este navegador. El Word nunca se guarda.</p>
+            <p>Para volver a consultar compañeros, importa la hoja de nuevo. Los archivos ICS pueden incluir datos personales.</p>
+            <p id="offline" role="status">Modo sin conexión pendiente</p></article>
+        </div>
       </div>
     </section>
     <footer>Saniturn · Herramienta personal no oficial, sin afiliación a Sanitas.</footer>
